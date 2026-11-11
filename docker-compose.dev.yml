@@ -1,0 +1,17 @@
+# Development overrides:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml --env-file .env.dev up -d postgres
+# Publishes PostgreSQL on localhost only (never on 0.0.0.0).
+
+x-dev-env: &dev-env
+  APP_ENV: development
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:${DB_HOST_PORT:-5434}:5432"
+
+  migrate:
+    environment: *dev-env
+
+  healthcheck:
+    environment: *dev-env

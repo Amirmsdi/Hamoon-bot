@@ -1,0 +1,48 @@
+import importlib
+from pathlib import Path
+
+import pytest
+
+PACKAGES = [
+    "hamoon",
+    "hamoon.core",
+    "hamoon.core.config",
+    "hamoon.core.logging",
+    "hamoon.database",
+    "hamoon.database.base",
+    "hamoon.database.engine",
+    "hamoon.database.healthcheck",
+    "hamoon.repositories",
+    "hamoon.services",
+    "hamoon.karvar",
+    "hamoon.audit",
+    "hamoon.bot",
+    "hamoon.web",
+    "hamoon.worker",
+]
+
+
+@pytest.mark.parametrize("name", PACKAGES)
+def test_package_imports(name):
+    importlib.import_module(name)
+
+
+def test_no_orm_models_yet():
+    from hamoon.database.base import Base
+
+    assert Base.metadata.tables == {}
+
+
+def test_metadata_uses_naming_convention():
+    from hamoon.database.base import NAMING_CONVENTION, Base
+
+    assert Base.metadata.naming_convention == NAMING_CONVENTION
+
+
+def test_alembic_scripts_are_discoverable():
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    root = Path(__file__).resolve().parents[2]
+    script = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
+    assert list(script.walk_revisions()) == []  # no migrations in phase 1

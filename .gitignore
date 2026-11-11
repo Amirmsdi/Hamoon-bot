@@ -1,0 +1,36 @@
+# Secrets: every env file except the example
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+.coverage
+htmlcov/
+
+# Local data (legacy prototype SQLite) and any other local databases
+data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Karvar API reference files: kept OUT of Git pending review.
+# api.pdf contains sample records that look like real personal data
+# (name, mobile, address, subscription number) and author metadata;
+# the Swagger snapshot repeats one of those subscription numbers.
+# Checksums of both are tracked in docs/api/SHA256SUMS.
+/api.pdf
+/docs/api/swagger-*.json

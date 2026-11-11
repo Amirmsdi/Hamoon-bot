@@ -1,0 +1,78 @@
+# Base stack (production-like). No database port is published to the host.
+# Development additions live in docker-compose.dev.yml.
+#
+# Required variables (from the shell or `--env-file`): DB_NAME, DB_USER, DB_PASSWORD.
+
+name: hamoon
+
+x-app-env: &app-env
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: ${DB_NAME:?DB_NAME is required}
+  DB_USER: ${DB_USER:?DB_USER is required}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+  DB_SSLMODE: ${DB_SSLMODE:-disable}
+
+services:
+  postgres:
+    image: postgres:17.11-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?DB_NAME is required}
+      POSTGRES_USER: ${DB_USER:?DB_USER is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8 --auth-host=scram-sha-256"
+      TZ: UTC
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\" -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks: [backend]
+
+  # One-shot: `docker compose run --rm migrate` applies Alembic migrations.
+  migrate:
+    build: { context: ., target: runtime }
+    image: hamoon-app:dev
+    profiles: [tools]
+    environment: *app-env
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  # One-shot: `docker compose run --rm healthcheck` checks DB connectivity from the app image.
+  healthcheck:
+    build: { context: ., target: runtime }
+    image: hamoon-app:dev
+    profiles: [tools]
+    environment: *app-env
+    command: ["python", "-m", "hamoon.database.healthcheck"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  # One-shot: `docker compose run --rm tests` runs the full test suite (unit + integration).
+  tests:
+    build: { context: ., target: dev }
+    image: hamoon-app-dev:dev
+    profiles: [test]
+    environment:
+      <<: *app-env
+      APP_ENV: test
+    # -p no:cacheprovider: /app is root-owned and read-only for the non-root user.
+    command: ["pytest", "-p", "no:cacheprovider", "-m", "integration or not integration"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+volumes:
+  pgdata:
+
+networks:
+  backend:
