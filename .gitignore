@@ -34,3 +34,6 @@ data/
 # Checksums of both are tracked in docs/api/SHA256SUMS.
 /api.pdf
 /docs/api/swagger-*.json
+
+# Local editor settings
+.vscode/
