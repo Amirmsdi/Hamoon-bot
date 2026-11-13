@@ -12,7 +12,10 @@ RUN groupadd --system --gid 10001 hamoon \
  && useradd --system --uid 10001 --gid hamoon --home-dir /app --shell /usr/sbin/nologin hamoon
 WORKDIR /app
 COPY requirements.lock ./
-RUN pip install --require-hashes --no-deps -r requirements.lock
+# BuildKit cache: wheels downloaded by a failed attempt are reused by the next one.
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
+    PIP_NO_CACHE_DIR=0 pip install --timeout 300 --retries 10 \
+        --require-hashes --no-deps -r requirements.lock
 
 # ---- runtime: application code, non-root -----------------------------------
 FROM base AS runtime
@@ -31,7 +34,8 @@ CMD ["python", "-m", "hamoon.database.healthcheck"]
 FROM base AS dev-deps
 COPY requirements-dev.lock ./
 # Slow links to files.pythonhosted.org: longer read timeout and explicit retries.
-RUN pip install --timeout 120 --retries 5 \
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
+    PIP_NO_CACHE_DIR=0 pip install --timeout 300 --retries 10 \
         --require-hashes --no-deps -r requirements-dev.lock
 
 # ---- dev: runtime code + test suite on top of dev-deps ------------------------

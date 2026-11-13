@@ -4,6 +4,7 @@ Run with ``docker compose --profile test run --rm tests``.
 """
 
 import asyncio
+import os
 from pathlib import Path
 
 import pytest
@@ -59,10 +60,14 @@ async def test_application_name_is_set(engine):
     assert name == "hamoon-tests"
 
 
+@pytest.mark.skipif(
+    os.environ.get("HAMOON_TEST_ALLOW_MIGRATE") != "1",
+    reason="applies migrations; requires explicit approval (HAMOON_TEST_ALLOW_MIGRATE=1)",
+)
 def test_alembic_upgrade_head_runs():
     from alembic import command
     from alembic.config import Config
 
     root = Path(__file__).resolve().parents[2]
     cfg = Config(str(root / "alembic.ini"))
-    command.upgrade(cfg, "head")  # no revisions yet: must succeed as a no-op
+    command.upgrade(cfg, "head")

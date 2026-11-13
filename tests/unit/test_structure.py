@@ -19,6 +19,23 @@ PACKAGES = [
     "hamoon.bot",
     "hamoon.web",
     "hamoon.worker",
+    "hamoon.core.crypto",
+    "hamoon.core.normalize",
+    "hamoon.core.keygen",
+    "hamoon.karvar.client",
+    "hamoon.karvar.outcomes",
+    "hamoon.karvar.smoke",
+    "hamoon.audit.writer",
+    "hamoon.audit.sanitizer",
+    "hamoon.repositories.store",
+    "hamoon.services.states",
+    "hamoon.services.decisions",
+    "hamoon.services.registration",
+    "hamoon.services.recovery",
+    "hamoon.bot.texts",
+    "hamoon.bot.keyboards",
+    "hamoon.bot.handlers",
+    "hamoon.bot.app",
 ]
 
 
@@ -45,4 +62,4 @@ def test_alembic_scripts_are_discoverable():
 
     root = Path(__file__).resolve().parents[2]
     script = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
-    assert list(script.walk_revisions()) == []  # no migrations in phase 1
+    assert script.get_current_head() == "0009"

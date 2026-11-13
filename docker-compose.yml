@@ -71,6 +71,40 @@ services:
       postgres: { condition: service_healthy }
     networks: [backend]
 
+  # Telegram test bot: `docker compose --env-file <env> --profile bot up -d bot`.
+  # Secrets come from HAMOON_SECRETS_FILE (default .env.local, git-ignored); DB
+  # connection values below override anything in that file.
+  bot:
+    build: { context: ., target: runtime }
+    image: hamoon-app:dev
+    profiles: [bot]
+    restart: unless-stopped
+    env_file:
+      - path: ${HAMOON_SECRETS_FILE:-.env.local}
+        required: true
+    environment:
+      <<: *app-env
+      # Live-test stage interlock (fail safe): no submit-key / verify-otp unless enabled
+      # explicitly, e.g. KARVAR_ENABLED_CALLS=submit_key docker compose ... up -d bot
+      KARVAR_ENABLED_CALLS: ${KARVAR_ENABLED_CALLS:-}
+    command: ["python", "-m", "hamoon.bot"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
+  # Stage-1 real test (login only) — run only with explicit approval:
+  # `docker compose --env-file <env> --profile tools run --rm karvar-login`
+  karvar-login:
+    image: hamoon-app:dev
+    profiles: [tools]
+    env_file:
+      - path: ${HAMOON_SECRETS_FILE:-.env.local}
+        required: true
+    environment:
+      <<: *app-env
+    command: ["python", "-m", "hamoon.karvar.smoke", "login"]
+    networks: [backend]
+
 volumes:
   pgdata:
 

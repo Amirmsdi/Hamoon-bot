@@ -89,3 +89,53 @@ def test_empty_password_is_rejected_everywhere(clean_env):
     _set_minimal(clean_env, DB_PASSWORD="")
     with pytest.raises(ValidationError, match="must not be empty"):
         load_settings()
+
+
+def test_multiple_env_files_later_wins(clean_env, tmp_path):
+    a = tmp_path / "a.env"
+    b = tmp_path / "b.env"
+    a.write_text("DB_HOST=a\nDB_NAME=n\nDB_USER=u\nDB_PASSWORD=p\n", encoding="utf-8")
+    b.write_text("DB_HOST=b\n", encoding="utf-8")
+    clean_env.setenv("HAMOON_ENV_FILE", f"{a},{b}")
+    assert load_settings().db_host == "b"
+
+
+def test_bot_settings_allowlist(clean_env):
+    from hamoon.core.config import load_bot_settings
+
+    clean_env.setenv("BOT_TOKEN", "123:fake")
+    clean_env.setenv("ALLOWED_TELEGRAM_IDS", "1000000001, 42")
+    assert load_bot_settings().allowed_telegram_ids == frozenset({1000000001, 42})
+    for bad in ("", " , ", "abc", "-5"):
+        clean_env.setenv("ALLOWED_TELEGRAM_IDS", bad)
+        with pytest.raises(ValidationError):
+            load_bot_settings()
+
+
+def test_karvar_settings_validation(clean_env):
+    from hamoon.core.config import load_karvar_settings
+
+    clean_env.setenv("KARVAR_USERNAME", "u")
+    clean_env.setenv("KARVAR_PASSWORD", "fake-secret-xyz")
+    ks = load_karvar_settings()
+    assert ks.base_url == "https://karvar.artadata.ir" and "fake-secret-xyz" not in repr(ks)
+    for bad in ("http://karvar.artadata.ir", "https://karvar.artadata.ir/api/"):
+        clean_env.setenv("KARVAR_BASE_URL", bad)
+        with pytest.raises(ValidationError):
+            load_karvar_settings()
+
+
+def test_karvar_enabled_calls_interlock(clean_env):
+    from hamoon.core.config import load_karvar_settings
+
+    clean_env.setenv("KARVAR_USERNAME", "u")
+    clean_env.setenv("KARVAR_PASSWORD", "fake-secret-xyz")
+    assert load_karvar_settings().enabled_calls == {"submit_key", "verify_otp"}  # code default
+    clean_env.setenv("KARVAR_ENABLED_CALLS", "")
+    assert load_karvar_settings().enabled_calls == frozenset()  # compose default for the bot
+    clean_env.setenv("KARVAR_ENABLED_CALLS", " submit_key ")
+    assert load_karvar_settings().enabled_calls == {"submit_key"}
+    for bad in ("login", "submit_key,refresh", "resend-otp"):
+        clean_env.setenv("KARVAR_ENABLED_CALLS", bad)
+        with pytest.raises(ValidationError):
+            load_karvar_settings()
