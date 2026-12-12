@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ADMIN_CONSOLE_ENABLED, KARVAR_ENABLED, auditMetadata, canAccess, karvarCallAllowed, maskMobile,
+  ADMIN_CONSOLE_ENABLED, KARVAR_ENABLED, auditMetadata, auditMetadataForEvent, canAccess, karvarCallAllowed, maskMobile,
   normalizeKeyno, safeError, transitionFor, validCallback,
 } from '../tgcloud/lib/logic.js';
 
@@ -42,8 +42,8 @@ test('admin bypass and allowlist/block checks match the access gate', () => {
 });
 
 test('audit metadata admits only short safe codes', () => {
-  assert.deepEqual(auditMetadata({ result: 'not_stored', otp: '123456', token: 'secret', note: 'x' }), {
-    result: 'not_stored',
+  assert.deepEqual(auditMetadata({ reason: 'not_allowlisted', otp: '123456', token: 'secret', note: 'x' }), {
+    reason: 'not_allowlisted',
   });
   assert.deepEqual(auditMetadata({ reason: 'r'.repeat(65) }), {});
 });
@@ -110,7 +110,14 @@ test('review/admin authorization keeps privileged operations role-gated', async 
 });
 
 test('OTP-like and credential metadata keys are always filtered from audit metadata', () => {
-  assert.deepEqual(auditMetadata({ result: 'discarded', otp: '123456', mobile: '09123456789', keyno: '123', token: 'secret' }), {
-    result: 'discarded',
+  assert.deepEqual(auditMetadata({ reason: 'not_allowlisted', otp: '123456', mobile: '09123456789', keyno: '123', token: 'secret' }), {
+    reason: 'not_allowlisted',
   });
+});
+
+test('audit metadata is restricted to the event catalog', () => {
+  assert.deepEqual(auditMetadataForEvent('security.access_denied', { reason: 'not_allowlisted', to_status: 'verified' }), {
+    reason: 'not_allowlisted',
+  });
+  assert.deepEqual(auditMetadataForEvent('user.first_start', { reason: 'not_allowlisted' }), {});
 });

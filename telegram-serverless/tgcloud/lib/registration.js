@@ -32,7 +32,9 @@ export async function confirmAccess(repo, userId, publicId, correlationId) {
   const request = await repo.getRequestByPublicId(publicId);
   if (!request || request.userId !== userId || request.status !== STATUS.AWAITING_ACCESS) return { result: RESULT.WRONG_STATE };
   if (!canTransition(request.status, STATUS.AWAITING_OTP)) return { result: RESULT.WRONG_STATE };
-  await repo.transitionRequest(request, STATUS.AWAITING_OTP, { accessConfirmedAt: repo.now() }, correlationId);
+  if (!await repo.transitionRequest(request, STATUS.AWAITING_OTP, { accessConfirmedAt: repo.now() }, correlationId)) {
+    return { result: RESULT.BUSY, status: request.status };
+  }
   await repo.setSession(userId, 'awaiting_otp', { activeRequestId: request.id });
   return { result: RESULT.OK, status: STATUS.AWAITING_OTP };
 }
@@ -59,13 +61,13 @@ export async function withdraw(repo, userId, correlationId) {
   const decision = decideWithdraw(request.status, request.botUnclassifiedVerifyRejections);
   if (!decision) return { result: RESULT.WRONG_STATE, status: request.status };
   if (!canTransition(request.status, decision.toStatus)) return { result: RESULT.WRONG_STATE };
-  await repo.transitionRequest(request, decision.toStatus, {
+  if (!await repo.transitionRequest(request, decision.toStatus, {
     holdReason: decision.holdReason ?? null,
     closeReason: decision.closeReason ?? null,
     closedAt: decision.closeReason ? repo.now() : null,
     userWithdrewAt: [STATUS.WITHDRAWN, STATUS.NEEDS_REVIEW].includes(decision.toStatus) ? repo.now() : null,
     mobileEnc: null,
-  }, correlationId);
+  }, correlationId)) return { result: RESULT.BUSY, status: request.status };
   await repo.setSession(userId, 'idle');
   if (decision.toStatus === STATUS.NEEDS_REVIEW) await repo.openReviewCase({ ...request, status: decision.toStatus }, decision.holdReason, correlationId);
   return { result: RESULT.OK, status: decision.toStatus, holdReason: decision.holdReason ?? null };
@@ -75,9 +77,10 @@ export async function recoverStale(repo, request, correlationId) {
   const decision = decideStale(request.status);
   if (!decision) return { changed: false };
   if (!canTransition(request.status, decision.toStatus)) return { changed: false };
-  await repo.transitionRequest(request, decision.toStatus, {
+  if (!await repo.transitionRequest(request, decision.toStatus, {
     holdReason: decision.holdReason, inflightStartedAt: null,
-  }, correlationId);
+    ...(request.status === STATUS.VERIFYING ? { mobileEnc: null } : {}),
+  }, correlationId)) return { changed: false };
   await repo.openReviewCase({ ...request, status: decision.toStatus }, decision.holdReason, correlationId);
   return { changed: true, status: decision.toStatus };
 }
@@ -85,10 +88,20 @@ export async function recoverStale(repo, request, correlationId) {
 export async function expireRequest(repo, request, correlationId) {
   const decision = decideExpiry(request.status, request.botUnclassifiedVerifyRejections);
   if (!decision || !canTransition(request.status, decision.toStatus)) return { changed: false };
-  await repo.transitionRequest(request, decision.toStatus, {
+  if (!await repo.transitionRequest(request, decision.toStatus, {
     holdReason: decision.holdReason ?? null, closeReason: decision.closeReason ?? null,
     closedAt: decision.closeReason ? repo.now() : null, mobileEnc: null,
-  }, correlationId);
+  }, correlationId)) return { changed: false };
   if (decision.toStatus === STATUS.NEEDS_REVIEW) await repo.openReviewCase({ ...request, status: decision.toStatus }, decision.holdReason, correlationId);
   return { changed: true, status: decision.toStatus };
+}
+
+export async function expireConsentRequest(repo, request, correlationId) {
+  if (request.status !== STATUS.AWAITING_CONSENT || !canTransition(request.status, STATUS.CANCELLED)) {
+    return { changed: false };
+  }
+  const changed = await repo.transitionRequest(request, STATUS.CANCELLED, {
+    closeReason: 'consent_inactivity_timeout', closedAt: repo.now(),
+  }, correlationId);
+  return { changed: Boolean(changed), status: changed ? STATUS.CANCELLED : request.status };
 }

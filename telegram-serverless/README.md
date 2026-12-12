@@ -25,4 +25,5 @@ The target schema is not applied and no production data was imported. See the mi
 - `MIGRATION_REPORT.md` — implemented and unavailable behavior.
 - `TEST_REPORT.md` — local test coverage/results and limits.
 - `DEPLOYMENT_GUIDE.md` — manual procedure for a separately approved future deployment.
+- `TELEGRAM_RUN_FLOW.md` — ordered setup and incoming Telegram update behavior.
 - `../BACKUP_REPORT.md` — earlier backup status.

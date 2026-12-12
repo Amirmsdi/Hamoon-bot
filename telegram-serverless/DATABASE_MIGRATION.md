@@ -15,7 +15,7 @@ This is a schema draft, not proof of lossless PostgreSQL equivalence. There are 
 - Foreign keys are prohibited by the platform; relationships need transactional application checks and orphan validation.
 - PostgreSQL triggers/functions and session-local actor identity cannot be carried across. State transitions, immutable audit behavior, admin separation-of-duty, and sensitive access need explicit code checks, with weaker database enforcement.
 - Monthly partitioning, PostgreSQL roles/schema grants, partial/expression indexes and some trigger-backed constraints need redesign. SQLite indexes are supported, but not a substitute for DB-enforced state machines.
-- PostgreSQL UUID, timestamptz, JSONB and bytea need conversion to text IDs, integer timestamps, JSON and bytes/text. Preserve original IDs as text during initial import to avoid identity collision.
+- PostgreSQL UUID, timestamptz, JSONB, bytea and xid8 need conversion to text IDs/transaction markers, integer timestamps, JSON and bytes/text. Serverless cannot reproduce PostgreSQL transaction identity or transactionally couple audit and state writes; any target-local worker marker is not a source transaction ID. Preserve original IDs as text during initial import to avoid identity collision.
 - AES-GCM/HMAC envelopes are not portable as plaintext. Preserve ciphertext bytes and key version metadata only if the same cryptographic format and key custody are independently reviewed. Never export decrypted key numbers, mobile numbers or TOTP secrets as ordinary CSV.
 - Partitioned audit history and any archived partitions must be included in the export and row-count reconciliation.
 

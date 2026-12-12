@@ -72,7 +72,7 @@ export function normalizeKeyno(raw) {
 
 export function normalizeMobile(raw) {
   if (typeof raw !== 'string') return null;
-  let value = toAsciiDigits(raw).trim().replace(/\s/gu, '');
+  let value = toAsciiDigits(raw).trim().replace(/ /gu, '');
   if (value.startsWith('+98')) value = `0${value.slice(3)}`;
   else if (value.startsWith('0098')) value = `0${value.slice(4)}`;
   else if (value.startsWith('98') && value.length === 12) value = `0${value.slice(2)}`;
@@ -190,15 +190,45 @@ export function safeAuditMetadata(input = {}) {
     'http_status','latency_ms','unclassified_count','limit_value','limit_source','job','checked','succeeded','failed',
     'consent_version','decision','reason','role','from_role','to_role','admin_status','from_admin_status',
     'auth_channel','auth_failure','resolution_id','resolution_outcome','evidence_type','sensitive_field','permission',
-    'from_user_status','user_status','result',
+    'from_user_status','user_status',
   ]);
   const clean = {};
   for (const [key, value] of Object.entries(input)) {
     if (!allowed.has(key) || key === 'otp' || key === 'mobile' || key === 'keyno' || key === 'password' || key === 'token') continue;
     if (typeof value === 'string' && value.length <= 64) clean[key] = value;
-    else if (Number.isSafeInteger(value) && value >= 0) clean[key] = value;
+    else if (Number.isSafeInteger(value) && value >= 0
+      && (key !== 'http_status' || (value >= 100 && value <= 599))
+      && (key !== 'latency_ms' || value <= 600000)
+      && (!['checked','succeeded','failed'].includes(key) || value <= 1000000)
+      && (key !== 'unclassified_count' || value <= 3)) clean[key] = value;
   }
   return clean;
+}
+
+export const AUDIT_EVENT_METADATA = Object.freeze({
+  'user.first_start': [], 'user.restart': [],
+  'security.access_denied': ['reason'], 'security.crypto_failure': ['reason'],
+  'consent.recorded': ['decision','consent_version'],
+  'registration.created': ['to_status'],
+  'registration.status_changed': ['from_status','to_status','hold_reason','close_reason','unclassified_count','limit_value','limit_source'],
+  'registration.withdrawal_intent': ['from_status'],
+  'review.case_opened': ['to_status','hold_reason'],
+  'system.worker_run': ['job','checked','succeeded','failed'],
+  'admin.created': ['role'], 'admin.role_changed': ['from_role','to_role'],
+  'admin.status_changed': ['from_admin_status','admin_status'],
+  'admin.user_status_changed': ['from_user_status','user_status'],
+  'review.resolution_proposed': ['resolution_id','resolution_outcome'],
+  'review.evidence_added': ['resolution_id','evidence_type'],
+  'review.resolution_approved': ['resolution_id','resolution_outcome'],
+  'review.resolution_rejected': ['resolution_id'],
+  'review.resolution_withdrawn': ['resolution_id'],
+  'review.resolution_expired': ['resolution_id'],
+  'review.sensitive_viewed': ['sensitive_field'], 'security.rbac_denied': ['permission'],
+});
+
+export function auditMetadataForEvent(eventType, input = {}) {
+  const allowed = new Set(AUDIT_EVENT_METADATA[eventType] ?? []);
+  return safeAuditMetadata(Object.fromEntries(Object.entries(input).filter(([key]) => allowed.has(key))));
 }
 
 export function canAccess({ isAdmin, isAllowlisted, isBlocked }) { return Boolean(isAdmin || (isAllowlisted && !isBlocked)); }

@@ -1,8 +1,8 @@
 import { api } from 'sdk';
-import { touchUser, isActiveAdmin, isAllowed, isBlocked, audit, registrationRepository, listSubscriptions } from '../lib/store.js';
+import { touchUser, isActiveAdmin, isAllowed, isBlocked, audit, registrationRepository, listSubscriptions, listHeldRequests } from '../lib/store.js';
 import { beginRegistration, confirmAccess, withdraw } from '../lib/registration.js';
 import { handleAdminCallback } from '../lib/admin.js';
-import { COPY, mainMenu, keynoPrompt, cancelOnly, backToMenu } from '../lib/ui.js';
+import { COPY, mainMenu, keynoPrompt, cancelOnly, cancelOrMenu, backToMenu } from '../lib/ui.js';
 import { validCallback } from '../lib/logic.js';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
@@ -49,7 +49,7 @@ export default async function (query, ctx = {}) {
       if(result.result==='ok') {
         await reply(chatId,`${COPY.askKeyno}\n\n${result.consentText}`,keynoPrompt());
       } else if(result.result==='already_in_progress') {
-        await reply(chatId,COPY.alreadyInProgress,cancelOnly());
+        await reply(chatId,COPY.alreadyInProgress,cancelOrMenu());
       } else {
         await reply(chatId,COPY.consentUnavailable,mainMenu(Boolean(admin)));
       }
@@ -73,12 +73,13 @@ export default async function (query, ctx = {}) {
       await reply(chatId,text,result.result==='busy'?cancelOnly():mainMenu(Boolean(admin)));
     } else if (data === 'subs' || data === 'my_subscriptions') {
       const subs=await listSubscriptions(user.id);
-      if(!subs.length)await reply(chatId,COPY.noSubscriptions,backToMenu());
-      else {
-        const lines=[COPY.subscriptionsHeader,...subs.map((s,i)=>`${i+1}. اشتراک ثبت‌شده · ${s.cityName??'—'}`)];
-        lines.push('شماره‌های رمزگذاری‌شده در این نسخه تا آماده‌شدن رمزگشایی سازگار نمایش داده نمی‌شوند.');
-        await reply(chatId,lines.join('\n'),backToMenu());
-      }
+      const held=await listHeldRequests(user.id);
+      const lines=subs.length
+        ? [COPY.subscriptionsHeader,...subs.map((s,i)=>`${i+1}. اشتراک ثبت‌شده · ${s.cityName??'—'}`),
+          'شماره‌های رمزگذاری‌شده تا آماده‌شدن رمزگشایی سازگار نمایش داده نمی‌شوند.']
+        : [COPY.noSubscriptions];
+      if(held.length)lines.push('',COPY.pendingHeader,...held.map((r)=>`• ${COPY.pendingStatus[r.status]??r.status}`));
+      await reply(chatId,lines.join('\n'),backToMenu());
     } else {
       await reply(chatId,COPY.unknown,mainMenu(Boolean(admin)));
     }

@@ -1,9 +1,19 @@
 import { db } from 'sdk';
-import { and, eq, inArray, isNull, ne, sql } from 'sdk/db';
+import { and, eq, inArray, isNull, lte, or, sql } from 'sdk/db';
 import { users, sessions, admins, auditEvents, allowedUsers, consentTexts, registrationRequests, reviewCases, subscriptions } from '../schema.js';
-import { INTERACTIVE, safeAuditMetadata } from './logic.js';
+import { INTERACTIVE, auditMetadataForEvent } from './logic.js';
 
 const INTERACTIVE_VALUES = [...INTERACTIVE];
+
+async function ensureSession(userId, now) {
+  try {
+    await db.insert(sessions).values({ userId, state: 'idle', createdAt: now, updatedAt: now }).run();
+  } catch (error) {
+    // Concurrent first-contact updates may both try to create the same session row.
+    const existing = await db.select().from(sessions).where(eq(sessions.userId, userId)).get();
+    if (!existing) throw error;
+  }
+}
 
 export async function touchUser(from) {
   const prior = await db.select().from(users).where(eq(users.telegramId, from.id)).get();
@@ -17,8 +27,7 @@ export async function touchUser(from) {
       lastSeenAt: now,
       updatedAt: now,
     }).where(eq(users.id, prior.id)).run();
-    const [session] = await db.select().from(sessions).where(eq(sessions.userId, prior.id)).limit(1).all();
-    if (!session) await db.insert(sessions).values({ userId: prior.id, state: 'idle', createdAt: now, updatedAt: now }).run();
+    await ensureSession(prior.id, now);
     return { ...prior, firstContact: false };
   }
   let created;
@@ -37,7 +46,7 @@ export async function touchUser(from) {
     if (!created) throw new Error('user_upsert_failed');
     return { ...created, firstContact: false };
   }
-  await db.insert(sessions).values({ userId: created.id, state: 'idle', createdAt: now, updatedAt: now }).run();
+  await ensureSession(created.id, now);
   return { ...created, firstContact: true };
 }
 
@@ -146,20 +155,31 @@ export async function audit(eventType, options = {}) {
     eventType, severity, actorType: actorAdminId ? 'admin' : actorUserId ? 'user' : 'system',
     actorUserId, actorAdminId, subjectUserId, subjectAdminId, requestId, subscriptionId,
     occurredAt: new Date(), correlationId, source, outcome, httpStatus,
-    codeExtraction: 'not_attempted', metadata: safeAuditMetadata(metadata),
+    codeExtraction: 'not_attempted', metadata: auditMetadataForEvent(eventType, metadata),
   }).run();
 }
 
 export async function listSubscriptions(userId) {
   return db.select().from(subscriptions).where(and(
-    eq(subscriptions.ownerUserId, userId), ne(subscriptions.listingState, 'hidden'),
+    eq(subscriptions.ownerUserId, userId), eq(subscriptions.listingState, 'listed'),
   )).orderBy(subscriptions.createdAt).all();
 }
 
-export async function listMaintenanceRequests() {
-  return db.select().from(registrationRequests).where(inArray(registrationRequests.status,
-    ['submitting','verifying','awaiting_access_confirmation','awaiting_otp','withdrawn']))
-    .orderBy(registrationRequests.id).limit(100).all();
+export async function listHeldRequests(userId) {
+  return db.select().from(registrationRequests).where(and(
+    eq(registrationRequests.userId, userId), inArray(registrationRequests.status,
+      ['submission_unknown','verification_unknown','needs_review','withdrawn']),
+  )).orderBy(registrationRequests.createdAt).all();
+}
+
+export async function listDueMaintenanceRequests(now) {
+  const staleBefore = new Date(now.getTime() - 150 * 1000); // Python's 30s default timeout + 2m grace
+  const consentBefore = new Date(now.getTime() - 30 * 60 * 1000);
+  return db.select().from(registrationRequests).where(or(
+    and(inArray(registrationRequests.status, ['submitting','verifying']), lte(registrationRequests.inflightStartedAt, staleBefore)),
+    and(inArray(registrationRequests.status, ['awaiting_access_confirmation','awaiting_otp','withdrawn']), lte(registrationRequests.serverExpiresAt, now)),
+    and(eq(registrationRequests.status, 'awaiting_consent'), lte(registrationRequests.lastActivityAt, consentBefore)),
+  )).orderBy(registrationRequests.id).limit(100).all();
 }
 
 export async function resetSessionForRequest(request) {

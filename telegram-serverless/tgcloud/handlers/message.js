@@ -59,6 +59,10 @@ export default async function (message, ctx = {}) {
       return;
     }
     if (cmd) { await reply(chatId, COPY.unknown, mainMenu(Boolean(admin))); return; }
+    if (typeof message.text !== 'string') {
+      await reply(chatId, COPY.unsupported, mainMenu(Boolean(admin)));
+      return;
+    }
 
     const state = await stateFor(user.id);
     if (state === 'awaiting_keyno') {
@@ -66,7 +70,8 @@ export default async function (message, ctx = {}) {
       const parsed = normalizeKeyno(message.text);
       if (!parsed.ok) { await reply(chatId, COPY.invalidKeyno, keynoPrompt()); return; }
       const outcome = await submitKeyno(registrationRepository, user.id, message.text, correlation);
-      await reply(chatId, outcome.result === 'stage_disabled' ? COPY.stageDisabled : COPY.genericError, keynoPrompt());
+      await reply(chatId, outcome.result === 'stage_disabled' ? COPY.stageDisabled : COPY.genericError,
+        outcome.result === 'stage_disabled' ? cancelOnly() : keynoPrompt());
       return;
     }
     if (state === 'awaiting_otp') {
