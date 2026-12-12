@@ -13,20 +13,25 @@ REGISTER = "reg"
 MY_SUBS = "subs"
 HELP = "help"
 MENU = "menu"
-CONSENT_YES = "consent:yes"
-CONSENT_NO = "consent:no"
+KEYNO_HELP = "keyno_help"
+LEGACY_CONSENT = "consent:"  # buttons of the removed consent step in old chats
 CANCEL = "cancel"
 ACCESS_YES = "acc:yes:"
 ACCESS_NO = "acc:no:"
+ADMIN_HOME = "adm:home"
 
 
-def main_menu() -> M:
-    return M([[B(t.BTN_REGISTER, callback_data=REGISTER)], [B(t.BTN_MY_SUBS, callback_data=MY_SUBS)],
-              [B(t.BTN_HELP, callback_data=HELP)]])
+def main_menu(admin: bool = False) -> M:
+    rows = [[B(t.BTN_REGISTER, callback_data=REGISTER)], [B(t.BTN_MY_SUBS, callback_data=MY_SUBS)],
+            [B(t.BTN_HELP, callback_data=HELP)]]
+    if admin:  # cosmetic only: every adm: callback re-checks the admin + permission server-side
+        rows.append([B(t.BTN_ADMIN, callback_data=ADMIN_HOME)])
+    return M(rows)
 
 
-def consent() -> M:
-    return M([[B(t.BTN_ACCEPT, callback_data=CONSENT_YES), B(t.BTN_DECLINE, callback_data=CONSENT_NO)]])
+def keyno_prompt() -> M:
+    """While the bot waits for the subscription number: where to find it + cancel."""
+    return M([[B(t.BTN_KEYNO_HELP, callback_data=KEYNO_HELP)], [B(t.BTN_CANCEL, callback_data=CANCEL)]])
 
 
 def cancel_only() -> M:

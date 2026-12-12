@@ -96,7 +96,25 @@ async def _apply(engine: AsyncEngine, request_id: int, kind: str, cid: uuid.UUID
         return True
 
 
+IDLE = {"checked": 0, "succeeded": 0, "failed": 0}
+
+
+async def _recovery_candidates(engine: AsyncEngine, karvar_settings: KarvarSettings):
+    async with engine.begin() as conn:
+        stale = await store.stale_inflight_ids(
+            conn, timedelta(seconds=karvar_settings.total_timeout_s) + _INFLIGHT_GRACE
+        )
+        expired = await store.expired_ids(conn)
+        consent = await store.consent_timeout_ids(conn, timedelta(minutes=CONSENT_INACTIVITY_MINUTES))
+    return stale, expired, consent
+
+
 async def run_recovery(engine: AsyncEngine, karvar_settings: KarvarSettings) -> dict[str, int] | None:
+    """Idle polls (nothing to do) record nothing: no worker_runs row, no audit event.
+    Every run that finds work is recorded (worker_runs + system.worker_run), including failures."""
+    stale, expired, consent = await _recovery_candidates(engine, karvar_settings)
+    if not (stale or expired or consent):
+        return dict(IDLE)
     cid = uuid.uuid4()
     async with engine.begin() as conn:
         run_id = await store.start_worker_run(conn, "recovery", _STALE_RUN_AFTER)
@@ -105,12 +123,8 @@ async def run_recovery(engine: AsyncEngine, karvar_settings: KarvarSettings) -> 
     checked = succeeded = failed = 0
     error: str | None = None
     try:
-        async with engine.begin() as conn:
-            stale = await store.stale_inflight_ids(
-                conn, timedelta(seconds=karvar_settings.total_timeout_s) + _INFLIGHT_GRACE
-            )
-            expired = await store.expired_ids(conn)
-            consent = await store.consent_timeout_ids(conn, timedelta(minutes=CONSENT_INACTIVITY_MINUTES))
+        # re-read inside the run (another worker may have handled some items meanwhile)
+        stale, expired, consent = await _recovery_candidates(engine, karvar_settings)
         for kind, ids in (("stale", stale), ("expiry", expired), ("consent", consent)):
             for request_id in ids:
                 checked += 1

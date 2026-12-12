@@ -48,6 +48,11 @@ class FakeMessage:
     async def reply_text(self, text, reply_markup=None):
         return await self._send(text, reply_markup)
 
+    async def reply_photo(self, photo, reply_markup=None):
+        data = photo if isinstance(photo, str) else photo.read()
+        self.sent.append(Sent(("PHOTO", data), reply_markup))
+        return SimpleNamespace(photo=[SimpleNamespace(file_id="small"), SimpleNamespace(file_id="FILE-ID-1")])
+
     async def delete(self):
         if self.fail_delete:
             raise RuntimeError("cannot delete")
@@ -84,6 +89,10 @@ class FakeService:
         self.subs: list = []
         self.held: list = []
         self.created = False
+        self.blocked = False
+
+    async def is_blocked(self, user_id):
+        return self.blocked
 
     async def touch_user(self, tg_user):
         self.calls.append(("touch_user", tg_user.id))
@@ -106,15 +115,26 @@ class FakeService:
         return call
 
 
-def make_context(svc: FakeService, *, gated=True):
+class FakeAdmins:
+    """Only the gate's lookup; admin console behaviour is covered in test_admin_panel."""
+
+    def __init__(self, admin_ids=()):
+        self.admin_ids = set(admin_ids)
+
+    async def active_admin_for_telegram(self, telegram_id):
+        return SimpleNamespace(id=1, role="owner") if telegram_id in self.admin_ids else None
+
+
+def make_context(svc: FakeService, *, gated=True, admin_ids=()):
     denied = []
 
-    async def audit_denied():
-        denied.append(1)
+    async def audit_denied(reason="not_allowlisted"):
+        denied.append(reason)
 
     ctx = SimpleNamespace(
         application=SimpleNamespace(
-            bot_data={"service": svc, "allowed_ids": frozenset({ALLOWED}), "audit_denied": audit_denied}
+            bot_data={"service": svc, "allowed_ids": frozenset({ALLOWED}), "audit_denied": audit_denied,
+                      "admins": FakeAdmins(admin_ids)}
         ),
         chat_data={},
         bot=SimpleNamespace(),
@@ -138,7 +158,7 @@ async def test_gate_rejects_unlisted_user_and_stops():
     with pytest.raises(ApplicationHandlerStop):
         await h.gate(upd, ctx)
     assert msg.sent == [Sent(t.NOT_ALLOWED, None)]
-    assert ctx.denied == [1]
+    assert ctx.denied == ["not_allowlisted"]
     assert svc.calls == []  # no user row for strangers
     assert "user_id" not in ctx.chat_data
 
@@ -169,6 +189,48 @@ async def test_gate_allows_listed_user(created):
     assert ctx.chat_data["user_id"] == 42
     assert ctx.chat_data["first_contact"] is created
     assert isinstance(ctx.chat_data["cid"], uuid.UUID)
+
+
+async def test_gate_rejects_blocked_user_with_audit():
+    svc = FakeService()
+    svc.blocked = True
+    ctx = make_context(svc, gated=False)
+    upd, msg = make_update()
+    with pytest.raises(ApplicationHandlerStop):
+        await h.gate(upd, ctx)
+    assert msg.sent == [Sent(t.BLOCKED, None)] and ctx.denied == ["user_blocked"]
+    assert "user_id" not in ctx.chat_data
+
+
+async def test_gate_lets_active_admin_in_even_if_not_allowlisted():
+    svc = FakeService()
+    ctx = make_context(svc, gated=False, admin_ids={7947652678})
+    upd, _ = make_update(user_id=7947652678)
+    await h.gate(upd, ctx)
+    assert ctx.chat_data["is_admin"] is True and ctx.denied == []
+
+
+async def test_gate_regular_user_is_not_admin():
+    ctx = make_context(FakeService(), gated=False)
+    await h.gate(make_update()[0], ctx)
+    assert ctx.chat_data["is_admin"] is False
+
+
+async def test_menu_shows_admin_button_only_for_admins():
+    for is_admin in (False, True):
+        ctx = make_context(FakeService())
+        ctx.chat_data["is_admin"] = is_admin
+        upd, msg = make_update(text="/start")
+        await h.start(upd, ctx)
+        assert (kb.ADMIN_HOME in callbacks(msg.sent[0].markup)) is is_admin
+
+
+async def test_user_flow_button_clears_pending_admin_input():
+    ctx = make_context(FakeService())
+    ctx.chat_data.update(adm_wait="sub_search", adm_draft={"x": 1}, adm_confirm={"token": "t"})
+    upd, _ = make_update(data=kb.MENU)
+    await h.on_callback(upd, ctx)
+    assert not {"adm_wait", "adm_draft", "adm_confirm"} & set(ctx.chat_data)
 
 
 # --------------------------------------------------------------------------- /start /help
@@ -214,12 +276,42 @@ async def test_cb_help():
     assert msg.sent[0].text == t.HELP
 
 
-async def test_cb_register_shows_consent():
+async def test_cb_register_asks_for_the_number_directly():
     svc = FakeService()
-    svc.next = Outcome(Result.CONSENT_REQUIRED, consent_text="CONSENT-BODY")
+    svc.next = Outcome(Result.OK, consent_text="NOTICE-LINE")
     _, msg = await _cb(kb.REGISTER, svc)
-    assert msg.sent[0].text == "CONSENT-BODY"
-    assert callbacks(msg.sent[0].markup) == [kb.CONSENT_YES, kb.CONSENT_NO]
+    assert len(msg.sent) == 1  # no consent page, no accept/decline step
+    assert msg.sent[0].text == t.ASK_KEYNO
+    assert callbacks(msg.sent[0].markup) == [kb.KEYNO_HELP, kb.CANCEL]
+    assert svc.calls[0][:2] == ("begin_registration", 42)
+
+
+async def test_keyno_help_sends_text_then_the_sample_photo_and_caches_it():
+    ctx = make_context(FakeService())
+    upd, msg = make_update(data=kb.KEYNO_HELP)
+    await h.on_callback(upd, ctx)
+    assert msg.sent[0].text == t.KEYNO_HELP and "پیامک قبض گاز" in t.KEYNO_HELP
+    kind, data = msg.sent[1].text
+    assert kind == "PHOTO" and data == h.KEYNO_HELP_IMAGE.read_bytes() and data[:2] == b"\xff\xd8"  # JPEG
+    assert callbacks(msg.sent[1].markup) == [kb.KEYNO_HELP, kb.CANCEL]
+    assert ctx.application.bot_data["keyno_help_file_id"] == "FILE-ID-1"
+    upd, msg = make_update(data=kb.KEYNO_HELP)
+    await h.on_callback(upd, ctx)
+    assert msg.sent[1].text == ("PHOTO", "FILE-ID-1")  # second time: no upload
+
+
+async def test_keyno_help_does_not_touch_the_flow():
+    svc = FakeService()
+    svc.state = "awaiting_keyno"
+    ctx = make_context(svc)
+    await h.on_callback(make_update(data=kb.KEYNO_HELP)[0], ctx)
+    assert svc.calls == []
+
+
+async def test_old_consent_buttons_only_show_the_menu():
+    for data in ("consent:yes", "consent:no"):
+        svc, msg = await _cb(data)
+        assert msg.sent[0].text == t.WELCOME_BACK and svc.calls == []
 
 
 async def test_cb_register_while_in_progress_offers_cancel():
@@ -235,26 +327,6 @@ async def test_cb_register_consent_unavailable():
     svc.next = Outcome(Result.CONSENT_UNAVAILABLE)
     _, msg = await _cb(kb.REGISTER, svc)
     assert msg.sent[0].text == t.CONSENT_UNAVAILABLE
-
-
-async def test_cb_consent_yes_asks_keyno():
-    svc, msg = await _cb(kb.CONSENT_YES)
-    assert svc.calls[0][:3] == ("consent_decision", 42, True)
-    assert msg.sent[0].text == t.ASK_KEYNO
-    assert callbacks(msg.sent[0].markup) == [kb.CANCEL]
-
-
-async def test_cb_consent_no():
-    svc, msg = await _cb(kb.CONSENT_NO)
-    assert svc.calls[0][:3] == ("consent_decision", 42, False)
-    assert msg.sent[0].text == t.CONSENT_DECLINED
-
-
-async def test_cb_consent_in_wrong_state():
-    svc = FakeService()
-    svc.next = Outcome(Result.WRONG_STATE)
-    _, msg = await _cb(kb.CONSENT_YES, svc)
-    assert msg.sent[0].text == t.WRONG_STATE
 
 
 async def test_cb_access_yes_passes_public_id():
@@ -342,7 +414,7 @@ async def test_text_keyno_to_access_question():
 async def test_text_invalid_keyno_keeps_cancel():
     _, msg = await _text("awaiting_keyno", "abc", Outcome(Result.INVALID_INPUT, detail="keyno_format"))
     assert msg.sent[-1].text == t.INVALID_KEYNO
-    assert callbacks(msg.sent[-1].markup) == [kb.CANCEL]
+    assert callbacks(msg.sent[-1].markup) == [kb.KEYNO_HELP, kb.CANCEL]
 
 
 @pytest.mark.parametrize(
@@ -427,9 +499,9 @@ async def test_on_error_logs_type_only(caplog):
 
 
 def test_every_keyboard_callback_is_handled_and_short():
-    boards = [kb.main_menu(), kb.consent(), kb.cancel_only(), kb.cancel_or_menu(), kb.back_to_menu(),
+    boards = [kb.main_menu(), kb.keyno_prompt(), kb.cancel_only(), kb.cancel_or_menu(), kb.back_to_menu(),
               kb.access_question(PID)]
-    known = {kb.REGISTER, kb.MY_SUBS, kb.HELP, kb.MENU, kb.CONSENT_YES, kb.CONSENT_NO, kb.CANCEL}
+    known = {kb.REGISTER, kb.MY_SUBS, kb.HELP, kb.MENU, kb.KEYNO_HELP, kb.CANCEL}
     for board in boards:
         for data in callbacks(board):
             assert len(data.encode()) <= 64  # Telegram limit
@@ -466,3 +538,123 @@ def test_render_submit_4xx_and_verify_4xx_messages():
     assert [b.callback_data for row in markup.inline_keyboard for b in row] == [kb.MENU]  # no OTP re-entry
     text, _ = h._render(Outcome(Result.OK, status=Status.VERIFICATION_UNKNOWN, hold_reason="verify_timeout"))
     assert text == t.VERIFICATION_UNKNOWN
+
+
+# --- delayed updates after a Telegram outage (drop_pending_updates=False) ------------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from telegram.error import BadRequest  # noqa: E402
+
+
+async def _text_at(state, raw, sent_at):
+    svc = FakeService()
+    svc.state = state
+    ctx = make_context(svc)
+    upd, msg = make_update(text=raw)
+    msg.date = sent_at
+    await h.on_text(upd, ctx)
+    return svc, msg
+
+
+async def test_stale_keyno_is_not_submitted():
+    svc, msg = await _text_at("awaiting_keyno", "10000000001", datetime.now(UTC) - timedelta(minutes=6))
+    assert not any(c[0] == "submit_keyno" for c in svc.calls)  # no late submit-key / SMS
+    assert msg.sent[-1].text == t.STALE_KEYNO
+    assert [b.callback_data for row in msg.sent[-1].markup.inline_keyboard for b in row] == [kb.KEYNO_HELP, kb.CANCEL]
+
+
+async def test_stale_otp_is_deleted_and_not_verified():
+    svc, msg = await _text_at("awaiting_otp", "12345", datetime.now(UTC) - timedelta(hours=2))
+    assert msg.deleted  # the OTP never stays in the chat
+    assert not any(c[0] == "submit_otp" for c in svc.calls)  # no stale OTP -> no review-state risk
+    assert msg.sent[-1].text == t.STALE_OTP
+
+
+@pytest.mark.parametrize("state", ["awaiting_keyno", "awaiting_otp"])
+async def test_recent_input_is_processed_normally(state):
+    svc, _ = await _text_at(state, "12345", datetime.now(UTC) - timedelta(minutes=4))
+    assert any(c[0] in ("submit_keyno", "submit_otp") for c in svc.calls)
+
+
+async def test_stale_idle_text_just_shows_menu():
+    svc, msg = await _text_at("idle", "hi", datetime.now(UTC) - timedelta(days=1))
+    assert msg.sent[-1].text == t.WELCOME_BACK
+    assert not any(c[0] in ("submit_keyno", "submit_otp") for c in svc.calls)
+
+
+async def test_old_callback_query_answer_failure_is_tolerated():
+    svc = FakeService()
+    ctx = make_context(svc)
+    upd, msg = make_update(data=kb.HELP)
+
+    async def too_old():
+        raise BadRequest("Query is too old and response timeout expired or query id is invalid")
+
+    upd.callback_query.answer = too_old
+    await h.on_callback(upd, ctx)
+    assert msg.sent[-1].text == t.HELP  # the user still gets the answer
+
+
+async def test_polling_conflict_is_logged_clearly_and_not_sent_to_users(caplog):
+    from telegram.error import Conflict
+
+    ctx = SimpleNamespace(error=Conflict("terminated by other getUpdates request"), bot=SimpleNamespace())
+    await h.on_error(None, ctx)
+    assert "another process is using this bot token" in caplog.text
+
+
+# --- resume hint, /cancel, unsupported input, removed consent step -----------------------------
+
+
+@pytest.mark.parametrize("state", ["awaiting_keyno", "awaiting_otp", "awaiting_access_confirmation"])
+async def test_start_shows_resume_hint_for_unfinished_flow(state):
+    svc = FakeService()
+    svc.state = state
+    ctx = make_context(svc)
+    upd, msg = make_update(text="/start")
+    await h.start(upd, ctx)
+    assert msg.sent[0].text in (t.WELCOME_NEW, t.WELCOME_BACK)
+    assert msg.sent[-1].text == t.RESUME[state]
+    expected = [kb.KEYNO_HELP, kb.CANCEL] if state == "awaiting_keyno" else [kb.CANCEL]
+    assert [b.callback_data for row in msg.sent[-1].markup.inline_keyboard for b in row] == expected
+
+
+async def test_start_without_unfinished_flow_shows_only_menu():
+    svc = FakeService()
+    ctx = make_context(svc)
+    upd, msg = make_update(text="/start")
+    await h.start(upd, ctx)
+    assert len(msg.sent) == 1
+
+
+async def test_cancel_command_uses_the_same_service_call():
+    svc = FakeService()
+    ctx = make_context(svc)
+    upd, msg = make_update(text="/cancel")
+    await h.cancel_cmd(upd, ctx)
+    assert svc.calls[-1][0] == "withdraw" and msg.sent[-1].text == t.CANCELLED_LOCAL
+    svc.next = Outcome(Result.WRONG_STATE)
+    upd, msg = make_update(text="/cancel")
+    await h.cancel_cmd(upd, ctx)
+    assert msg.sent[-1].text == t.WELCOME_BACK  # nothing to cancel
+
+
+async def test_unsupported_input_never_touches_the_flow():
+    svc = FakeService()
+    ctx = make_context(svc)
+    upd, msg = make_update(text=None)
+    await h.on_unsupported(upd, ctx)
+    assert msg.sent[-1].text == t.UNSUPPORTED and svc.calls == []
+
+
+def test_consent_step_is_gone_from_texts_and_help():
+    assert h._render(Outcome(Result.CONSENT_REQUIRED))[0] == t.WRONG_STATE
+    assert "رضایت" not in t.HELP and "awaiting_consent" not in t.RESUME
+    for gone in ("CONSENT_DECLINED", "CONSENT_EXPIRED", "BTN_ACCEPT", "BTN_DECLINE"):
+        assert not hasattr(t, gone)
+
+
+def test_help_uses_the_button_terminology():
+    assert "«افزودن اشتراک»" in t.HELP and "«ثبت اشتراک»" not in t.HELP
+    assert t.BTN_REGISTER.endswith("افزودن اشتراک")

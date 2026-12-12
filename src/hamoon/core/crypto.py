@@ -122,6 +122,13 @@ MOBILE_PLAINTEXT_LEN = 11  # "09" + 9 digits
 REQUEST_KEYNO = FieldSpec("registration_requests", "keyno_enc", KEYNO_PLAINTEXT_LEN)
 REQUEST_MOBILE = FieldSpec("registration_requests", "mobile_enc", MOBILE_PLAINTEXT_LEN)
 SUBSCRIPTION_KEYNO = FieldSpec("subscriptions", "keyno_enc", KEYNO_PLAINTEXT_LEN)
+# Admin data (ring ADMIN_DATA_ENC_KEYS). AAD public_id: admin / resolution public_id.
+TOTP_SECRET_LEN = 20
+REFERENCE_MAX_BYTES = 64
+NOTE_MAX_BYTES = 400
+ADMIN_TOTP = FieldSpec("admin_credentials", "totp_secret_enc", TOTP_SECRET_LEN)
+EVIDENCE_REFERENCE = FieldSpec("review_evidence", "reference_enc", 2 + REFERENCE_MAX_BYTES)
+RESOLUTION_NOTE = FieldSpec("review_resolutions", "note_enc", 2 + NOTE_MAX_BYTES)
 
 
 def _aad(spec: FieldSpec, public_id: uuid.UUID, header: bytes) -> bytes:
@@ -203,6 +210,25 @@ def decode_mobile(plaintext: bytes) -> str:
     return value
 
 
+def encode_text(value: str, max_bytes: int) -> bytes:
+    """UTF-8 text padded to a fixed size (2-byte length prefix), so length does not leak."""
+    raw = value.encode("utf-8")
+    if not raw or len(raw) > max_bytes:
+        raise ValueError(f"text must be 1..{max_bytes} UTF-8 bytes")
+    return len(raw).to_bytes(2, "big") + raw + b"\x00" * (max_bytes - len(raw))
+
+
+def decode_text(plaintext: bytes) -> str:
+    n = int.from_bytes(plaintext[:2], "big")
+    body, pad = plaintext[2 : 2 + n], plaintext[2 + n :]
+    if not 1 <= n <= len(plaintext) - 2 or pad.strip(b"\x00"):
+        raise EnvelopeError("decrypted text is malformed")
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise EnvelopeError("decrypted text is malformed") from None
+
+
 # --- keyed hashing -------------------------------------------------------------------
 
 
@@ -217,6 +243,14 @@ class Crypto:
     keyno_enc: KeyRing
     mobile_enc: KeyRing
     privacy_hmac: KeyRing
+
+
+def build_admin_ring(settings, *others: KeyRing) -> KeyRing:  # settings: AdminCryptoSettings
+    ring = parse_key_ring(
+        "ADMIN_DATA_ENC_KEYS", settings.admin_data_enc_keys.get_secret_value(), settings.admin_data_enc_active_version
+    )
+    ensure_disjoint(ring, *others)
+    return ring
 
 
 def build_crypto(settings) -> Crypto:  # settings: hamoon.core.config.CryptoSettings

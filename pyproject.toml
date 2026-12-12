@@ -54,6 +54,6 @@ ignore = ["S101"]  # assert is fine in tests
 # Hand-written SQL migrations: long SQL lines; SQL is built only from in-file constants.
 "migrations/*" = ["I", "E501", "S608"]
 # Only constant column lists and whitelist-checked column names are interpolated.
-"src/hamoon/repositories/store.py" = ["S608"]
+"src/hamoon/repositories/*.py" = ["S608"]
 # Tests use synthetic, clearly fake credentials on purpose.
 "tests/*" = ["S105", "S106", "E501"]

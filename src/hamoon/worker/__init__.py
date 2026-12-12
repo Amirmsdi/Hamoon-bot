@@ -1,1 +1,1 @@
-"""Scheduled background jobs (later phase). Not implemented yet."""
+"""Background worker (python -m hamoon.worker)."""

@@ -16,3 +16,4 @@ requirements.txt
 api.pdf
 docs
 .vscode
+.archive_removed/

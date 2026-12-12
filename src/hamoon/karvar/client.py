@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import json
 import logging
 import time
@@ -45,7 +47,37 @@ PATHS = {
 }
 _NOT_SENT_EXCEPTIONS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 _MAX_BODY_BYTES = 64 * 1024
-_FALLBACK_TOKEN_TTL_S = 60  # used only if login omits expires_in (documented as present)
+_FALLBACK_TOKEN_TTL_S = 60  # only if neither expires_in nor a JWT exp claim is usable
+_MAX_TOKEN_TTL_S = 24 * 3600
+
+
+def _jwt_lifetime_s(token: str) -> int | None:
+    """Lifetime of a JWT access token from its claims (exp - iat, else exp - now).
+
+    The real login response omits ``expires_in`` (PDF 1.0.4 documents a 1 h JWT). The
+    signature is NOT verified: the value only schedules the refresh, Karvar still
+    validates the token. Never logged."""
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
+    except (ValueError, binascii.Error, UnicodeDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    exp, iat = payload.get("exp"), payload.get("iat")
+    if not isinstance(exp, int | float) or isinstance(exp, bool):
+        return None
+    if isinstance(iat, int | float) and not isinstance(iat, bool) and iat < exp:
+        lifetime = exp - iat
+        remaining = exp - time.time()
+        # trust exp - iat (clock-skew free) but never beyond what the local clock allows + 5 min
+        lifetime = min(lifetime, remaining + 300) if remaining > 0 else min(lifetime, 300)
+    else:
+        lifetime = exp - time.time()
+    lifetime = int(lifetime)
+    return min(lifetime, _MAX_TOKEN_TTL_S) if lifetime > 0 else None
 _MAX_TEXT_FIELD = 100
 
 
@@ -227,7 +259,10 @@ class KarvarClient:
                 rec.outcome_class = OutcomeClass.INVALID_RESPONSE
             else:
                 ttl = parsed.get("expires_in")
-                ttl_s = ttl if isinstance(ttl, int) and ttl > 0 else _FALLBACK_TOKEN_TTL_S
+                if isinstance(ttl, int) and not isinstance(ttl, bool) and ttl > 0:
+                    ttl_s = min(ttl, _MAX_TOKEN_TTL_S)
+                else:
+                    ttl_s = _jwt_lifetime_s(token) or _FALLBACK_TOKEN_TTL_S
                 margin = min(self._settings.token_refresh_margin_s, ttl_s // 2)
                 self._token = token
                 self._token_valid_until = time.monotonic() + ttl_s - margin

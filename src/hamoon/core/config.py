@@ -137,7 +137,7 @@ class BotSettings(BaseSettings):
     # Comma separated Telegram user ids. Empty list is refused: the test build
     # must never be open to everyone by accident.
     allowed_telegram_ids_raw: str = Field(alias="ALLOWED_TELEGRAM_IDS")
-    consent_version: str = Field(default="test-internal-1", alias="CONSENT_VERSION")
+    consent_version: str = Field(default="inline-1", alias="CONSENT_VERSION")
     recovery_interval_s: int = Field(default=60, ge=10, le=3600, alias="RECOVERY_INTERVAL_S")
 
     @property
@@ -188,9 +188,10 @@ class KarvarSettings(BaseSettings):
     # Approved decision: 1 hour margin on top of the documented 3 day window.
     pending_margin_s: int = Field(default=3600, ge=0, le=86400, alias="KARVAR_PENDING_MARGIN_S")
     token_refresh_margin_s: int = Field(default=300, ge=0, le=1800, alias="KARVAR_TOKEN_MARGIN_S")
-    # Stage interlock for live tests: business calls that may reach Karvar ("" = none).
-    # Login is always allowed. The bot compose service defaults this to "" (fail safe).
-    enabled_calls_raw: str = Field(default="submit_key,verify_otp", alias="KARVAR_ENABLED_CALLS")
+    # Interlock: business calls that may reach Karvar ("" = none). FAIL SAFE: unless
+    # KARVAR_ENABLED_CALLS explicitly lists them, submit-key / verify-otp are never sent
+    # (enforced in RegistrationService and again in KarvarClient). Login is always allowed.
+    enabled_calls_raw: str = Field(default="", alias="KARVAR_ENABLED_CALLS")
 
     @property
     def enabled_calls(self) -> frozenset[str]:
@@ -218,6 +219,24 @@ def load_karvar_settings(env_file: str | None = None) -> KarvarSettings:
     return _build(KarvarSettings, env_file)
 
 
+class WorkerSettings(BaseSettings):
+    """Background worker. Needs no Karvar credentials (it never calls Karvar)."""
+
+    model_config = SettingsConfigDict(env_file=None, extra="ignore", frozen=True)
+
+    interval_s: int = Field(default=60, ge=10, le=3600, alias="WORKER_INTERVAL_S")
+    karvar_connect_timeout_s: float = Field(default=10.0, gt=0, le=60, alias="KARVAR_CONNECT_TIMEOUT_S")
+    karvar_read_timeout_s: float = Field(default=20.0, gt=0, le=120, alias="KARVAR_READ_TIMEOUT_S")
+
+    @property
+    def total_timeout_s(self) -> float:  # same in-flight bound as KarvarSettings
+        return self.karvar_connect_timeout_s + self.karvar_read_timeout_s
+
+
+def load_worker_settings(env_file: str | None = None) -> WorkerSettings:
+    return _build(WorkerSettings, env_file)
+
+
 # --- Encryption keys ---------------------------------------------------------------
 
 
@@ -236,6 +255,19 @@ class CryptoSettings(BaseSettings):
 
 def load_crypto_settings(env_file: str | None = None) -> CryptoSettings:
     return _build(CryptoSettings, env_file)
+
+
+class AdminCryptoSettings(BaseSettings):
+    """Key ring for admin data (TOTP secrets, evidence references, review notes)."""
+
+    model_config = SettingsConfigDict(env_file=None, extra="ignore", frozen=True)
+
+    admin_data_enc_keys: SecretStr = Field(alias="ADMIN_DATA_ENC_KEYS")
+    admin_data_enc_active_version: int = Field(alias="ADMIN_DATA_ENC_ACTIVE_VERSION")
+
+
+def load_admin_crypto_settings(env_file: str | None = None) -> AdminCryptoSettings:
+    return _build(AdminCryptoSettings, env_file)
 
 
 def describe_validation_error(exc: ValidationError) -> str:

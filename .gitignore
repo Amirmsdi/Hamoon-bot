@@ -2,6 +2,16 @@
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+
+# Local serverless CLI credentials and installed packages
+.tgcloud/
+node_modules/
 
 # Python
 .venv/
@@ -22,10 +32,17 @@ data/
 *.db
 *.sqlite
 *.sqlite3
+*.sql
+*.tar
+*.tar.gz
+*.backup
+*.bak
 
 # Logs and temporary files
 *.log
 *.tmp
+logs/
+uploads/
 
 # Karvar API reference files: kept OUT of Git pending review.
 # api.pdf contains sample records that look like real personal data
@@ -37,3 +54,19 @@ data/
 
 # Local editor settings
 .vscode/
+
+# Local/security-sensitive operational artifacts; keep sanitized templates instead
+/BACKUP_REPORT.md
+/docs/OPERATIONS.md
+/image/
+/src/hamoon/bot/assets/keyno_help.jpg
+
+# Backups and dumps (never in Git; see docs/OPERATIONS.md)
+*.gpg
+*.dump
+*.sql.gz
+backups/
+hamoon-backups/
+
+# local backup of the removed web panel / separate admin bot (not part of the build)
+.archive_removed/

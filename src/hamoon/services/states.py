@@ -1,8 +1,9 @@
 """Registration request state machine — the single source of truth in Python.
 
-Mirrors architecture Revision 7 (v1 scope: no manual resolution, so review
-states have no outgoing transitions). Migration 0005 contains the same sets as
-SQL literals; ``tests/unit/test_states_sql_sync.py`` keeps the two in sync.
+Mirrors architecture Revision 7. Review states are left only through a
+two-admin approved resolution (migration 0010, ``REVIEW_EXITS``). Migrations
+0005/0010 contain the same sets as SQL literals;
+``tests/unit/test_states_sql_sync.py`` keeps them in sync.
 """
 
 from __future__ import annotations
@@ -114,12 +115,15 @@ class CloseReason(StrEnum):
     USER_CANCELLED_BEFORE_SUBMIT = "user_cancelled_before_submit"
     CONSENT_INACTIVITY_TIMEOUT = "consent_inactivity_timeout"
     WITHDRAWN_WINDOW_ELAPSED = "withdrawn_window_elapsed"
+    REVIEW_CONFIRMED_ACTIVATION = "review_confirmed_activation"
+    REVIEW_CONFIRMED_NOT_REGISTERED = "review_confirmed_not_registered"
+    REVIEW_CONFIRMED_NOT_ACTIVATED = "review_confirmed_not_activated"
 
 
 CLOSE_REASONS_BY_STATUS: dict[Status, frozenset[CloseReason]] = {
-    Status.VERIFIED: frozenset({CloseReason.VERIFY_SUCCEEDED}),
-    Status.FAILED: frozenset({CloseReason.NOT_SENT}),
-    Status.EXPIRED: frozenset({CloseReason.PENDING_WINDOW_ELAPSED}),
+    Status.VERIFIED: frozenset({CloseReason.VERIFY_SUCCEEDED, CloseReason.REVIEW_CONFIRMED_ACTIVATION}),
+    Status.FAILED: frozenset({CloseReason.NOT_SENT, CloseReason.REVIEW_CONFIRMED_NOT_REGISTERED}),
+    Status.EXPIRED: frozenset({CloseReason.PENDING_WINDOW_ELAPSED, CloseReason.REVIEW_CONFIRMED_NOT_ACTIVATED}),
     Status.CANCELLED: frozenset(
         {
             CloseReason.CONSENT_DECLINED,
@@ -152,7 +156,38 @@ TRANSITIONS: frozenset[tuple[Status, Status]] = frozenset(
         (Status.VERIFYING, Status.VERIFICATION_UNKNOWN),
         (Status.WITHDRAWN, Status.CANCELLED),
     }
+)  # + REVIEW_EXITS (added below, after the resolution model)
+
+
+
+class ResolutionOutcome(StrEnum):
+    """Two-admin review resolution outcomes (migration 0010)."""
+
+    ACTIVATION_CONFIRMED = "activation_confirmed"
+    NOT_REGISTERED_CONFIRMED = "not_registered_confirmed"
+    NOT_ACTIVATED_CONFIRMED = "not_activated_confirmed"
+
+
+# outcome -> (target status, close reason)
+RESOLUTION_TARGETS: dict[ResolutionOutcome, tuple[Status, CloseReason]] = {
+    ResolutionOutcome.ACTIVATION_CONFIRMED: (Status.VERIFIED, CloseReason.REVIEW_CONFIRMED_ACTIVATION),
+    ResolutionOutcome.NOT_REGISTERED_CONFIRMED: (Status.FAILED, CloseReason.REVIEW_CONFIRMED_NOT_REGISTERED),
+    ResolutionOutcome.NOT_ACTIVATED_CONFIRMED: (Status.EXPIRED, CloseReason.REVIEW_CONFIRMED_NOT_ACTIVATED),
+}
+# review state -> outcomes a proposal may use (activation needs an OTP sent by this user)
+OUTCOMES_BY_REVIEW_STATUS: dict[Status, frozenset[ResolutionOutcome]] = {
+    Status.SUBMISSION_UNKNOWN: frozenset(
+        {ResolutionOutcome.NOT_REGISTERED_CONFIRMED, ResolutionOutcome.NOT_ACTIVATED_CONFIRMED}
+    ),
+    Status.VERIFICATION_UNKNOWN: frozenset(ResolutionOutcome),
+    Status.NEEDS_REVIEW: frozenset(ResolutionOutcome),
+}
+REVIEW_EXITS = frozenset(
+    (src, RESOLUTION_TARGETS[o][0]) for src, outcomes in OUTCOMES_BY_REVIEW_STATUS.items() for o in outcomes
 )
+EVIDENCE_TYPES = ("karvar_panel_record", "karvar_official_letter", "karvar_support_ticket")
+PROPOSAL_TTL_DAYS = 7
+TRANSITIONS = TRANSITIONS | REVIEW_EXITS
 
 UNCLASSIFIED_VERIFY_LIMIT = 3  # K (approved); also a DB CHECK
 PENDING_WINDOW_DAYS = 3  # from PDF 1.0.4

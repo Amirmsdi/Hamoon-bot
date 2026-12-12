@@ -57,6 +57,10 @@ async def upsert_user(
     return row.id, bool(row.inserted)
 
 
+async def user_status(conn: AsyncConnection, user_id: int) -> str | None:
+    return (await conn.execute(text("SELECT status FROM hamoon.users WHERE id = :u"), {"u": user_id})).scalar()
+
+
 async def increment_start_count(conn: AsyncConnection, user_id: int) -> None:
     await conn.execute(
         text("UPDATE hamoon.users SET start_count = start_count + 1 WHERE id = :u"), {"u": user_id}

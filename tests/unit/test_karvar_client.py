@@ -19,6 +19,7 @@ FAKE_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2ln"  # noqa: S105
 
 def _settings() -> KarvarSettings:
     return KarvarSettings.model_construct(
+        enabled_calls_raw="submit_key,verify_otp",  # mocked transport only (respx)
         base_url=BASE,
         username=SecretStr(FAKE_USER),
         password=SecretStr(FAKE_PASS),
@@ -209,3 +210,83 @@ async def test_verify_otp_blocked_by_interlock_sends_nothing():
         await c.aclose()
     assert not login.called and not verify.called
     assert res.call.attempted is False and res.call.outcome_class is OutcomeClass.NOT_SENT
+
+
+# --- token lifetime when the login response omits expires_in (real Karvar behaviour) ----------
+
+import base64 as _b64  # noqa: E402
+import json as _json  # noqa: E402
+import time as _time  # noqa: E402
+
+from hamoon.karvar import client as client_mod  # noqa: E402
+
+
+def _jwt(claims: dict) -> str:
+    enc = lambda d: _b64.urlsafe_b64encode(_json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
+    return f"{enc({'alg': 'HS256', 'typ': 'JWT'})}.{enc(claims)}.c2lnbmF0dXJl"
+
+
+def test_jwt_lifetime_parsing():
+    now = int(_time.time())
+    assert 3590 <= client_mod._jwt_lifetime_s(_jwt({"iat": now, "exp": now + 3600})) <= 3600
+    assert 1790 <= client_mod._jwt_lifetime_s(_jwt({"exp": now + 1800})) <= 1800
+    assert client_mod._jwt_lifetime_s(_jwt({"exp": now - 10})) is None  # already expired
+    assert client_mod._jwt_lifetime_s(_jwt({"exp": now + 10**8})) == 24 * 3600  # capped
+    for bad in ("opaque-token", "a.b.c", _jwt({"exp": "soon"}), _jwt({"exp": True}), "x." * 2):
+        assert client_mod._jwt_lifetime_s(bad) is None
+
+
+@respx.mock
+async def test_token_lifetime_from_jwt_when_expires_in_missing(client, monkeypatch):
+    now = int(_time.time())
+    token = _jwt({"iat": now, "exp": now + 3600})
+    login = respx.post(f"{BASE}/api/login").mock(
+        return_value=httpx.Response(200, json={"status": "success", "access_token": token, "refresh_token": "r"}))
+    respx.post(f"{BASE}/api/submit-key").mock(return_value=httpx.Response(201, json=SUBMIT_OK))
+    clock = [1000.0]
+    monkeypatch.setattr(client_mod.time, "monotonic", lambda: clock[0])
+    await client.submit_key("1")
+    clock[0] += 3000  # 50 min later: still inside 60 min - 5 min margin
+    await client.submit_key("2")
+    assert login.call_count == 1  # no unnecessary re-login
+    clock[0] += 400  # 56.7 min: inside the refresh margin -> exactly one new login
+    await client.submit_key("3")
+    assert login.call_count == 2
+
+
+@respx.mock
+async def test_opaque_token_without_expires_in_uses_short_fallback(client, monkeypatch):
+    login = respx.post(f"{BASE}/api/login").mock(
+        return_value=httpx.Response(200, json={"status": "success", "access_token": "opaque-token"}))
+    respx.post(f"{BASE}/api/submit-key").mock(return_value=httpx.Response(201, json=SUBMIT_OK))
+    clock = [1000.0]
+    monkeypatch.setattr(client_mod.time, "monotonic", lambda: clock[0])
+    await client.submit_key("1")
+    clock[0] += 29
+    await client.submit_key("2")
+    assert login.call_count == 1
+    clock[0] += 2  # past 60 s - 30 s margin
+    await client.submit_key("3")
+    assert login.call_count == 2
+
+
+@respx.mock
+async def test_concurrent_calls_share_one_login(client):
+    import asyncio
+
+    login = respx.post(f"{BASE}/api/login").mock(return_value=LOGIN_OK)
+    respx.post(f"{BASE}/api/submit-key").mock(return_value=httpx.Response(201, json=SUBMIT_OK))
+    await asyncio.gather(*(client.submit_key(str(i)) for i in range(5)))
+    assert login.call_count == 1  # the token lock prevents parallel logins
+
+
+@pytest.mark.parametrize("body", [{"status": False, "code": "INVALID_OTP", "remaining_attempts": 4},
+                                  {"status": False, "code": "OTP_EXPIRED"}, None])
+@respx.mock
+async def test_wrong_or_expired_otp_is_a_rejection_never_retried(client, body):
+    respx.post(f"{BASE}/api/login").mock(return_value=LOGIN_OK)
+    route = respx.post(f"{BASE}/api/verify-otp").mock(
+        return_value=httpx.Response(400, json=body) if body else httpx.Response(400, text="bad"))
+    res = await client.verify_otp("10000000001", "09000000001", "12345")
+    assert res.call.outcome_class is OutcomeClass.REJECTED and route.call_count == 1  # sent once, no retry
+    assert res.body is None  # the error body is never interpreted (no official error schema)

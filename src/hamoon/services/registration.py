@@ -164,6 +164,11 @@ class RegistrationService:
                 count_start=False,
             )
 
+    async def is_blocked(self, user_id: int) -> bool:
+        """Blocked by an admin (migration 0011); a blocked user reaches no handler."""
+        async with self._engine.connect() as conn:
+            return await store.user_status(conn, user_id) == "blocked"
+
     async def record_start(self, user_id: int, *, first_time: bool, cid: uuid.UUID) -> None:
         async with self._engine.begin() as conn:
             await store.increment_start_count(conn, user_id)
@@ -182,9 +187,12 @@ class RegistrationService:
             held = await store.held_requests_for_user(conn, user_id)
         return session, active, held
 
-    # ------------------------------------------------------------ consent
+    # ------------------------------------------------------------ start (inline consent notice)
 
     async def begin_registration(self, user_id: int) -> Outcome:
+        """No separate consent step: the session waits for the subscription number at once and
+        ``consent_text`` (the active inline notice) is shown with the prompt. Sending the number
+        is recorded as acceptance of exactly that text (C5 still holds in the database)."""
         async with self._engine.begin() as conn:
             await store.lock_session(conn, user_id)
             active = await store.interactive_request_for_user(conn, user_id)
@@ -195,35 +203,10 @@ class RegistrationService:
             consent = await store.active_consent_text(conn, self._consent_version)
             if consent is None:
                 return Outcome(Result.CONSENT_UNAVAILABLE)
-            await store.set_session(conn, user_id, "awaiting_consent")
-            return Outcome(Result.CONSENT_REQUIRED, consent_text=consent[1])
-
-    async def consent_decision(self, user_id: int, accepted: bool, cid: uuid.UUID) -> Outcome:
-        async with self._engine.begin() as conn:
-            session = await store.lock_session(conn, user_id)
-            if session.state != "awaiting_consent":
-                return Outcome(Result.WRONG_STATE)
-            consent = await store.active_consent_text(conn, self._consent_version)
-            if consent is None:
-                await store.set_session(conn, user_id, "idle")
-                return Outcome(Result.CONSENT_UNAVAILABLE)
-            if not accepted:
-                await store.insert_consent(
-                    conn, user_id=user_id, consent_text_id=consent[0], request_id=None,
-                    decision="declined", decided_at=_now(),
-                )
-                await write_event(
-                    conn, "consent.recorded", actor=Actor.user(user_id), correlation_id=cid,
-                    subject_user_id=user_id,
-                    metadata={"decision": "declined", "consent_version": self._consent_version},
-                )
-                await store.set_session(conn, user_id, "idle")
-                return Outcome(Result.OK)
-            # Accepted: bound to the request created when the subscription number arrives.
             await store.set_session(
                 conn, user_id, "awaiting_keyno", consent_text_id=consent[0], consent_accepted_at=_now()
             )
-            return Outcome(Result.OK)
+            return Outcome(Result.OK, consent_text=consent[1])
 
     # ------------------------------------------------------------ submit-key
 
@@ -245,6 +228,8 @@ class RegistrationService:
                 session = await store.lock_session(conn, user_id)
                 if session.state != "awaiting_keyno" or session.consent_text_id is None:
                     return Outcome(Result.CONSENT_REQUIRED)
+                # Inline notice: the consent is given by sending the number, i.e. now.
+                accepted_at = _now()
                 owner = await store.subscription_owner(conn, digest)
                 if owner is not None:
                     return Outcome(Result.ALREADY_OWNED if owner == user_id else Result.OWNED_BY_OTHER)
@@ -262,7 +247,7 @@ class RegistrationService:
                 )
                 await store.insert_consent(
                     conn, user_id=user_id, consent_text_id=session.consent_text_id, request_id=req.id,
-                    decision="accepted", decided_at=session.consent_accepted_at,
+                    decision="accepted", decided_at=accepted_at,
                 )
                 await write_event(
                     conn, "consent.recorded", actor=Actor.user(user_id), correlation_id=cid,

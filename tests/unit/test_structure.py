@@ -17,7 +17,6 @@ PACKAGES = [
     "hamoon.karvar",
     "hamoon.audit",
     "hamoon.bot",
-    "hamoon.web",
     "hamoon.worker",
     "hamoon.core.crypto",
     "hamoon.core.normalize",
@@ -36,7 +35,21 @@ PACKAGES = [
     "hamoon.bot.keyboards",
     "hamoon.bot.handlers",
     "hamoon.bot.app",
+    "hamoon.bot.admin_panel",
+    "hamoon.services.admin",
+    "hamoon.services.console",
+    "hamoon.services.review",
+    "hamoon.services.auth",
+    "hamoon.repositories.console",
+    "hamoon.repositories.admins",
+    "hamoon.repositories.reviews",
 ]
+
+
+@pytest.mark.parametrize("name", ["hamoon.web", "hamoon.admin_bot"])
+def test_web_panel_and_separate_admin_bot_are_removed(name):
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(name)
 
 
 @pytest.mark.parametrize("name", PACKAGES)
@@ -62,4 +75,4 @@ def test_alembic_scripts_are_discoverable():
 
     root = Path(__file__).resolve().parents[2]
     script = ScriptDirectory.from_config(Config(str(root / "alembic.ini")))
-    assert script.get_current_head() == "0009"
+    assert script.get_current_head() == "0013"

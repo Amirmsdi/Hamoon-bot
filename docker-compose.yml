@@ -15,8 +15,30 @@ x-app-env: &app-env
   DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
   DB_SSLMODE: ${DB_SSLMODE:-disable}
 
+# Long-running app services connect with the least-privilege LOGIN role created by
+# scripts/create_app_role.sh (never the superuser). An empty APP_DB_PASSWORD makes
+# the services refuse to start (fail fast), without breaking migrate/tests.
+x-app-runtime-env: &app-runtime-env
+  APP_ENV: ${APP_ENV:-production}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  # Application database (e.g. hamoon_app); defaults to DB_NAME. migrate/tests keep DB_NAME.
+  DB_NAME: ${APP_DB_NAME:-${DB_NAME:?DB_NAME is required}}
+  DB_USER: ${APP_DB_USER:-hamoon_svc}
+  DB_PASSWORD: ${APP_DB_PASSWORD:-}
+  DB_SSLMODE: ${DB_SSLMODE:-disable}
+
+# Bounded local logs (json-file rotation) for every container: a VPS disk never fills up.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
+    logging: *default-logging
     image: postgres:17.11-bookworm@sha256:665dc7b37ac52a17e298511414c21d23ffa4e6a6ef6225b3e5d59c7afb35e994
     restart: unless-stopped
     environment:
@@ -37,6 +59,7 @@ services:
 
   # One-shot: `docker compose run --rm migrate` applies Alembic migrations.
   migrate:
+    logging: *default-logging
     build: { context: ., target: runtime }
     image: hamoon-app:dev
     profiles: [tools]
@@ -48,6 +71,7 @@ services:
 
   # One-shot: `docker compose run --rm healthcheck` checks DB connectivity from the app image.
   healthcheck:
+    logging: *default-logging
     build: { context: ., target: runtime }
     image: hamoon-app:dev
     profiles: [tools]
@@ -59,6 +83,7 @@ services:
 
   # One-shot: `docker compose run --rm tests` runs the full test suite (unit + integration).
   tests:
+    logging: *default-logging
     build: { context: ., target: dev }
     image: hamoon-app-dev:dev
     profiles: [test]
@@ -75,6 +100,7 @@ services:
   # Secrets come from HAMOON_SECRETS_FILE (default .env.local, git-ignored); DB
   # connection values below override anything in that file.
   bot:
+    logging: *default-logging
     build: { context: ., target: runtime }
     image: hamoon-app:dev
     profiles: [bot]
@@ -83,7 +109,7 @@ services:
       - path: ${HAMOON_SECRETS_FILE:-.env.local}
         required: true
     environment:
-      <<: *app-env
+      <<: *app-runtime-env
       # Live-test stage interlock (fail safe): no submit-key / verify-otp unless enabled
       # explicitly, e.g. KARVAR_ENABLED_CALLS=submit_key docker compose ... up -d bot
       KARVAR_ENABLED_CALLS: ${KARVAR_ENABLED_CALLS:-}
@@ -91,10 +117,37 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
     networks: [backend]
+    # Telegram API resolution via resolvers reached through the VPN (the ISP/router DNS
+    # intermittently returns a filtering address for api.telegram.org). Service names
+    # (postgres, ...) are still resolved by Docker's embedded DNS.
+    dns:
+      - 1.1.1.1
+      - 9.9.9.9
 
   # Stage-1 real test (login only) — run only with explicit approval:
   # `docker compose --env-file <env> --profile tools run --rm karvar-login`
+  # Background jobs (recovery, audit partitions, 7-day proposal expiry). No Karvar access.
+  worker:
+    logging: *default-logging
+    build: { context: ., target: runtime }
+    image: hamoon-app:dev
+    profiles: [bot]
+    restart: unless-stopped
+    environment:
+      <<: *app-runtime-env
+    command: ["python", "-m", "hamoon.worker"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "hamoon.worker", "--healthcheck"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+    depends_on:
+      postgres: { condition: service_healthy }
+    networks: [backend]
+
   karvar-login:
+    logging: *default-logging
     image: hamoon-app:dev
     profiles: [tools]
     env_file:

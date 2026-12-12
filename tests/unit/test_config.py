@@ -130,7 +130,7 @@ def test_karvar_enabled_calls_interlock(clean_env):
 
     clean_env.setenv("KARVAR_USERNAME", "u")
     clean_env.setenv("KARVAR_PASSWORD", "fake-secret-xyz")
-    assert load_karvar_settings().enabled_calls == {"submit_key", "verify_otp"}  # code default
+    assert load_karvar_settings().enabled_calls == frozenset()  # code default: fail safe
     clean_env.setenv("KARVAR_ENABLED_CALLS", "")
     assert load_karvar_settings().enabled_calls == frozenset()  # compose default for the bot
     clean_env.setenv("KARVAR_ENABLED_CALLS", " submit_key ")
