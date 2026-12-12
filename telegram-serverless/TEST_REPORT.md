@@ -1,9 +1,7 @@
 # Test report
 
-Test command: `npm test` (`node --test`), using only Node's built-in test runner and mocks. No Node package was installed. No tgcloud platform, Telegram, PostgreSQL or Karvar service was contacted.
+Command: `npm test` (Node's built-in test runner, no third-party test runtime). Result: passed. Tests cover Persian/Arabic digit normalization, key-number and mobile validation/masking, callback validation, workflow transitions, role/access policy, audit metadata filtering, generic error privacy, and mocked registration/OTP service paths proving the Karvar-disabled guard returns before repository access. The mocked transport sentinel is never called.
 
-Coverage in `test/logic.test.js`: Persian/Arabic digit normalization, whitespace/zero trimming and invalid/overlength subscription numbers; Iranian mobile masking; callback allow-list/length; user-flow state transitions; admin/allow-list/blocked access decisions; audit metadata filtering; generic error privacy; and Karvar disabled behavior with a mock transport that must remain unused.
+Syntax checks are run separately on every JavaScript file. No Telegram API, tgcloud account/database, PostgreSQL service, or Karvar endpoint was contacted. No production migration or deployment command was run.
 
-This test suite exercises pure policy helpers. It does **not** prove SDK module resolution, tgcloud database behavior, Telegram API compatibility, migrations, complete admin workflows, encryption, or feature parity. Those require official tgcloud local validation and additional isolated integration tests.
-
-`node --check` passed for `schema.js`, both handlers, and every `lib/*.js` module. SDK calls were cross-checked against the current official Serverless SDK and DB reference. The CLI is declared as the official `@tgcloud/cli` 0.3.0 development dependency; it was not installed or invoked because doing so is unnecessary for the local unit checks and no account/deploy actions are authorized. Platform-level validation is therefore still outstanding.
+These are local pure-policy and adapter-mock tests. They do not prove official SDK module resolution, tgcloud database migration behavior, Telegram API compatibility, concurrency behavior, cryptography, secure admin login, data import, or complete feature parity. The official tgcloud CLI is declared but was not invoked; full platform validation remains pending in an isolated project after credentials and environment are separately prepared.

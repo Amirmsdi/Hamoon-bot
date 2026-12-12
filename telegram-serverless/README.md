@@ -1,6 +1,6 @@
-# Hamoon — Telegram Serverless migration
+# Hamoon — Telegram Serverless JavaScript edition
 
-This is a separate, non-deployed JavaScript migration project. The Python application remains the operational implementation. The JavaScript project is currently a security-focused prototype, not a feature-complete replacement.
+This is a separate evaluation project at `telegram-serverless/`. The Python bot remains the operational implementation. This JavaScript edition is a compatibility prototype; it is not production-ready or full feature parity.
 
 ## Local checks
 
@@ -8,21 +8,21 @@ This is a separate, non-deployed JavaScript migration project. The Python applic
 npm test
 ```
 
-The runtime modules use only the official `sdk` / `sdk/db` imports and relative `.js` imports. There are no runtime npm dependencies. See the migration/security documents before changing the scope.
+Runtime modules use only the official `sdk` / `sdk/db` imports and relative `.js` imports. There are no runtime npm dependencies. No official CLI login, push, or migration has been run.
 
-## Safety status
+## Safety and limitations
 
-Karvar calls are hard-disabled in `tgcloud/lib/logic.js`; there is no Karvar client or outbound call path in this build. Valid subscription input is validated in memory, then discarded. No registration request, OTP, subscription, or mobile is created or sent. The database is a target schema and is not deployed or migrated.
+Karvar calls are hard-disabled in `tgcloud/lib/logic.js`; there is no Karvar client or HTTP path. A valid subscription number is validated in memory then discarded. No registration request, OTP, mobile lookup, or subscription is created or sent. OTP input is not persisted or logged. Sensitive decryption/reveal, all admin console operations, and MFA/two-person review are disabled because compatible supported cryptography and authentication have not been established.
+
+The target schema is not applied and no production data was imported. See the migration, architecture, database, security, test, and deployment reports for parity gaps. Keep the Python implementation operational.
 
 ## Documents
 
-- `TECHNICAL_INVENTORY.md` — inspection results for the current Python project.
-- `ARCHITECTURE.md` — component mapping and update flow.
-- `DATABASE_MIGRATION.md` — table mapping, gaps, and staged export/import plan.
-- `SECURITY.md` — controls and current limitations.
-- `MIGRATION_REPORT.md` — behavioral parity and missing functions.
-- `TEST_REPORT.md` — local test coverage and results.
-- `DEPLOYMENT_GUIDE.md` — manual, approval-gated future procedure and rollback.
-- `../BACKUP_REPORT.md` — current recoverable snapshot.
-
-The official `@tgcloud/cli` 0.3.0 is a development dependency only. Install dependencies locally before using its offline validation commands; the migration work did not install it or authenticate.
+- `TECHNICAL_INVENTORY.md` — Python project inspection.
+- `ARCHITECTURE.md` — implementation map and runtime flow.
+- `DATABASE_MIGRATION.md` — target mapping, compatibility limits and migration plan.
+- `SECURITY.md` — controls and unresolved security requirements.
+- `MIGRATION_REPORT.md` — implemented and unavailable behavior.
+- `TEST_REPORT.md` — local test coverage/results and limits.
+- `DEPLOYMENT_GUIDE.md` — manual procedure for a separately approved future deployment.
+- `../BACKUP_REPORT.md` — earlier backup status.

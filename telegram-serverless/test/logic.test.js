@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  KARVAR_ENABLED, auditMetadata, canAccess, karvarCallAllowed, maskMobile,
+  ADMIN_CONSOLE_ENABLED, KARVAR_ENABLED, auditMetadata, canAccess, karvarCallAllowed, maskMobile,
   normalizeKeyno, safeError, transitionFor, validCallback,
 } from '../tgcloud/lib/logic.js';
 
@@ -58,6 +58,59 @@ test('Karvar integration is disabled without calling the mocked transport', asyn
   assert.equal(calls, 0);
 });
 
+test('admin console is fail-closed until secure password and TOTP sessions are implemented', () => {
+  assert.equal(ADMIN_CONSOLE_ENABLED, false);
+});
+
 test('errors are generic and do not include secret-bearing exception text', () => {
   assert.equal(safeError(new Error('OTP=123456 token=secret')), 'خطایی رخ داد. لطفاً بعداً دوباره تلاش کنید.');
+});
+
+test('valid keyno submission is blocked before any repository access while Karvar is disabled', async () => {
+  const { submitKeyno } = await import('../tgcloud/lib/registration.js');
+  let calls = 0;
+  const repo = new Proxy({}, { get: () => async () => { calls += 1; throw new Error('must not be called'); } });
+  assert.deepEqual(await submitKeyno(repo, 7, '۱۲۳۴۵', 'update-1'), { result: 'stage_disabled' });
+  assert.equal(calls, 0);
+});
+
+test('OTP validation never persists, logs or transmits OTP while Karvar is disabled', async () => {
+  const { submitOtp } = await import('../tgcloud/lib/registration.js');
+  let calls = 0;
+  const repo = new Proxy({}, { get: () => async () => { calls += 1; throw new Error('must not be called'); } });
+  assert.deepEqual(await submitOtp(repo, 7, '۱۲۳۴۵۶', 'update-2'), { result: 'stage_disabled' });
+  assert.equal(calls, 0);
+});
+
+test('registration entry checks an existing interactive request and active consent before state change', async () => {
+  const { beginRegistration } = await import('../tgcloud/lib/registration.js');
+  const calls = [];
+  const repo = {
+    getSession: async () => ({ state: 'idle' }),
+    getInteractiveRequest: async () => null,
+    getActiveConsent: async (version) => { calls.push(['consent', version]); return { id: 2, body: 'notice' }; },
+    setSession: async (...args) => calls.push(['session', ...args]),
+    now: () => new Date(0),
+  };
+  assert.deepEqual(await beginRegistration(repo, 5, 'inline-1'), { result: 'ok', consentText: 'notice' });
+  assert.equal(calls[0][1], 'inline-1');
+  assert.equal(calls[1][0], 'session');
+});
+
+test('review/admin authorization keeps privileged operations role-gated', async () => {
+  const { hasPermission } = await import('../tgcloud/lib/logic.js');
+  const { canDecideResolution } = await import('../tgcloud/lib/adminPolicy.js');
+  assert.equal(hasPermission('owner', 'admins.manage'), true);
+  assert.equal(hasPermission('admin', 'admins.manage'), false);
+  assert.equal(hasPermission('support', 'review.decide'), false);
+  const proposal = { state: 'pending', proposedByAdminId: 1, requestId: 10, expiresAt: 5000 };
+  const request = { id: 10, closedAt: null };
+  assert.equal(canDecideResolution({ id: 1, role: 'owner', telegramId: 1 }, proposal, request, 1000).blocker, 'own_proposal');
+  assert.equal(canDecideResolution({ id: 2, role: 'owner', telegramId: 2 }, proposal, request, 1000).allowed, true);
+});
+
+test('OTP-like and credential metadata keys are always filtered from audit metadata', () => {
+  assert.deepEqual(auditMetadata({ result: 'discarded', otp: '123456', mobile: '09123456789', keyno: '123', token: 'secret' }), {
+    result: 'discarded',
+  });
 });

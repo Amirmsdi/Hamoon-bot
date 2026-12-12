@@ -1,4 +1,6 @@
 {
   "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json",
-  "schedules": {}
+  "schedules": {
+    "hamoon-maintenance": { "task": "maintenance", "cron": "*/5 * * * *", "enabled": false }
+  }
 }

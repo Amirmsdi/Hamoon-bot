@@ -6,7 +6,9 @@ The active source is PostgreSQL schema `hamoon` with revisions 0001–0013. It i
 
 ## Target schema proposal
 
-`tgcloud/schema.js` defines `users`, `sessions`, `allowed_users`, `admins`, `registration_requests`, `subscriptions`, `consents`, `review_cases`, `review_resolutions`, `admin_audit`, and `audit_events`. Public UUIDs are represented as text; timestamps are UTC Unix seconds; encrypted/HMAC values are text fields. IDs are target-local integers. This is a compatibility scaffold only. Source tables not represented include `consent_texts`, `audit_event_types`, `audit_metadata_keys`, `karvar_api_calls`, `worker_runs`, `admin_credentials`, `admin_sessions`, and `review_evidence`. The `admins`, `registration_requests`, `subscriptions`, `consents`, reviews and audit definitions also omit many source columns/constraints. The target is not sufficient for lossless import.
+`tgcloud/schema.js` declares counterparts for `audit_metadata_keys`, `audit_event_types`, `consent_texts`, `users`, `user_sessions`, `registration_requests`, `consents`, `subscriptions`, `review_cases`, `karvar_api_calls`, `worker_runs`, `admins`, `admin_credentials`, `admin_sessions`, `review_resolutions`, `review_evidence`, `audit_events`, and `allowed_users`. It includes SQLite-compatible identity columns, indexes/unique indexes/check constraints, UTC millisecond timestamps, BLOB ciphertext/HMAC placeholders, and JSON columns.
+
+This is a schema draft, not proof of lossless PostgreSQL equivalence. There are no foreign keys, database transactions or trigger-enforced invariants in this model. Some source fields/constraints and PostgreSQL-specific indexes/functions are not represented. The Python schema remains authoritative. The official CLI has not validated or applied this target.
 
 ## PostgreSQL features without direct equivalents
 
@@ -30,4 +32,4 @@ The active source is PostgreSQL schema `hamoon` with revisions 0001–0013. It i
 
 ## Status
 
-No production or local tgcloud migration was run. No PostgreSQL dump is available. The project does not yet include a data exporter/importer or a complete schema. Data migration is **not ready**; no production data may be discarded, transformed in place or imported on the basis of this scaffold.
+No production or local tgcloud migration was run. No PostgreSQL dump is available. The project has no data exporter/importer, compatible sensitive-data crypto design, or complete verified schema. Data migration is **not ready**; no production data may be discarded, transformed in place or imported on the basis of this draft.

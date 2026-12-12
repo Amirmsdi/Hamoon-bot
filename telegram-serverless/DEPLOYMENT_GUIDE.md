@@ -1,16 +1,23 @@
 # Deployment guide — future work only
 
-Deployment is not authorized by this document. Do not run `tgcloud login`, `tgcloud push`, `tgcloud migrate`, or edit BotFather settings until the user separately approves deployment after reviewing a complete, verified candidate.
+Deployment is not authorized by this guide. Do not run `tgcloud login`, `tgcloud push`, `tgcloud migrate`, or edit BotFather settings until the user separately approves deployment after reviewing a complete candidate.
 
-## Before any future deployment
+## Preconditions
 
-1. Keep the Python bot operating and take a verified PostgreSQL custom-format dump plus secure config backup. This migration's current backup did not include a PostgreSQL dump because Docker access was unavailable.
-2. Complete parity, schema, encrypted data conversion, admin bootstrap, tests and a cutover/rollback rehearsal in isolated environments. Resolve every gap in `MIGRATION_REPORT.md`, `DATABASE_MIGRATION.md`, and `SECURITY.md`.
-3. Verify current official Telegram documentation/CLI version and inspect generated diffs. Add the official CLI only as a development dependency if needed. Never place secrets in `package.json`, Git, logs, or test fixtures.
-4. Confirm the correct bot and Serverless app with the owner. Prepare an independently reviewed mapping of imported row counts and unique IDs. Keep Karvar disabled.
-5. Only after explicit user approval: authenticate with the separate tgcloud CLI access token, inspect offline `status`/`diff`, review the exact code/schema, push code, review the schema diff, then separately approve any database migration. Do not combine deployment with production import.
-6. Verify with mocks and a controlled Telegram test account only after explicit approval. Live Karvar requests remain separately prohibited unless separately approved later.
+1. Keep Python operating against its existing PostgreSQL database and retain a verified backup. No database dump/import was performed as part of this JavaScript project.
+2. Resolve the cryptography, key custody, admin MFA, secure bootstrap, PostgreSQL-to-SQLite data mapping, transaction and parity gaps in the migration/security/database reports.
+3. Install and use the official CLI only after preparation; verify its current docs and CLI version. First validate against an isolated bot/project and empty disposable database, never the operational bot/database.
+4. Inspect the target bot's deployed modules and schedule set. `tgcloud.jsonc` declares the complete schedule set and its maintenance schedule is disabled; project pushes manage schedules as a full set.
+5. Review and separately approve any data-export/import protocol, deploy, and schema migration. Keep Karvar disabled.
+
+## Manual procedure after explicit approval
+
+- Confirm the correct bot/app and isolated target with the owner.
+- Authenticate with the separate tgcloud CLI token, then inspect offline `status` and `diff` before any push.
+- Push code only after reviewing the exact module and schedule diff. Review the schema separately and run `migrate` only against the approved isolated database.
+- Exercise local/platform tests with mock integrations. Never use live Karvar endpoints; no real OTP or registration request is part of this migration.
+- Do not redirect users or disable Python until imports, behavior, security review, data counts, rollback rehearsal and a separate cutover approval are complete.
 
 ## Rollback
 
-For code, restore the last known tgcloud module set from version control / backup and use the CLI's reviewed sync flow. For data, the SQLite schema migration is not automatically reversible in every case; restore/reconcile into an isolated copy first. Keep PostgreSQL and the Python bot intact as the authoritative rollback until a signed cutover. Never point Python at the tgcloud SQLite database or assume reverse migration exists.
+Keep Python and PostgreSQL authoritative during evaluation. Restore JavaScript modules from version control only through a separately reviewed tgcloud sync; restore SQLite data from a verified isolated backup because schema migrations may not be reversible. Never point Python at the tgcloud database or assume reverse migration exists.

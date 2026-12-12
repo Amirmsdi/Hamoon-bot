@@ -1,15 +1,24 @@
 # Security status
 
-## Hard safety rules in this migration
+## Safety controls
 
-`KARVAR_ENABLED` is a source-level constant set to `false`. There is no Karvar adapter, base URL, secret, or fetch path in runtime modules. No submit-key, verify-otp, login, SMS, OTP or registration request was sent. Subscription input is checked in memory then discarded. Tests use a mock transport sentinel and assert the disabled gate prevents calling it. Do not add a configuration override during this migration.
+`KARVAR_ENABLED` in `tgcloud/lib/logic.js` is a source-level `false` constant. No runtime module contains a Karvar client or HTTP call path. The registration service returns before repository access when the stage is disabled. A valid key number is processed in memory and discarded. OTP input is deleted from Telegram where possible, format-checked, then discarded; it is never stored, logged, or transmitted. Mock tests assert no adapter/transport call occurs.
 
-The JS code does not log user messages, callback payloads, exception text, tokens or personal data. Errors returned to users are generic. Audit metadata is whitelisted to short categorical codes. Mobile masking helper accepts a valid Iranian mobile and reveals only the first three and last two digits; the current handler never receives or stores mobiles. Callback values are constrained and sensitive admin callbacks are not implemented.
+Handlers accept private chats, check the active admin or allow-list, and apply blocked-user checks. Callback data is length- and pattern-validated. Audit metadata is whitelisted and excludes sensitive values. Error logs contain fixed labels rather than exception text or user input. Subscription views do not reveal encrypted identifiers.
 
-## Important gaps
+## Limitations
 
-The existing Python cryptographic envelope and key rotation system is not migrated. The target schema's ciphertext fields do not by themselves provide encryption. Do not persist subscription numbers, mobiles, OTPs, TOTP secrets, credentials or review evidence until an approved Web Crypto-based envelope and key provisioning design is tested. Tgcloud runtime documentation supports SDK modules and V8 but this prototype does not assume Node crypto or filesystem access.
+The Python AES-GCM/HMAC envelope, key rotation, TOTP, password hashing/authentication, admin sessions and encrypted review evidence are not ported. Do not write sensitive fields or enable sensitive admin actions. The presence of BLOB columns in the schema does not mean encryption is implemented. No supported key provisioning or crypto API equivalent was established from the official runtime reference used for this implementation.
 
-Allow-list/admin records need a reviewed secure bootstrap/import. A deployment with empty or incorrect access rows may reject all users; permissive seeding would expose the bot. Basic admin table membership is not equivalent to Python RBAC, MFA, two-person approval or DB-enforced role controls. The current schema lacks the source database's append-only triggers and constraints; the basic audit writer is not tamper-proof.
+Runtime admin console operations are fail-closed behind `ADMIN_CONSOLE_ENABLED = false`. Python requires password/TOTP-backed sessions; linked Telegram admin membership alone is insufficient. Admin record bootstrap and allow-list import require a secure, reviewed procedure. Audit rows are not database-enforced append-only and writes are not transactionally coupled to every state change. Application-level access checks are weaker than PostgreSQL triggers and constraints.
 
-No production deployment, database migration, BotFather change, live Telegram test or Karvar integration test has taken place. Maintain Python operationally until these gaps are addressed and a separate approval is given.
+The maintenance schedule is declared disabled. Enable it only after isolated platform tests, reviewed migrations and an explicit deployment approval. The task has no Karvar code and only changes local workflow statuses/overdue review proposals.
+
+## Required before use
+
+1. Establish and independently review supported encryption, key custody/rotation and admin MFA designs for this runtime.
+2. Complete secure allow-list/admin bootstrap and migrate records with row-count and ciphertext integrity reconciliation.
+3. Run platform validation and tests only against an isolated project/database, with external integrations mocked.
+4. Review the exact code/schema/schedule diff before a separate deployment approval.
+
+No production deployment, database migration, BotFather change, live Telegram test or Karvar integration test has taken place.

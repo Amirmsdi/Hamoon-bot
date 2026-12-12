@@ -2,24 +2,27 @@
 
 ## Scope and state
 
-A separate JavaScript project was created at `telegram-serverless/`. The Python implementation was not edited by this migration work. This is a conservative prototype, not feature parity or production-ready software. No tgcloud login, deployment, migration, Telegram live test or Karvar request was performed.
+A separate JavaScript project is at `telegram-serverless/`. The Python implementation remains the operational source and has not been edited in this migration. This is a substantial compatibility prototype, not complete feature parity or production-ready software. No tgcloud login, deployment, database migration, live Telegram test, or Karvar request was performed.
 
 ## Implemented
 
-- Official tgcloud module layout, project config, package scripts and agent guidance.
-- `/start`, `/help`, `/cancel`; private-message handling; main menu callbacks for register/help/subscriptions/admin home.
-- Database-backed user and prompt state, allow-list/admin gate, blocked-user gate, and basic sanitized audit records.
-- Subscription-number normalization matching the Python rules (digit scripts, whitespace, zero trim, digits only, 20 digit cap).
-- Fail-closed registration prompt: input is not persisted; users get a disabled notice. No actual request is created.
-- Minimal target schema for identity, sessions, allow-list, subscriptions, consent, request, review and audit concepts.
-- Unit tests for pure logic and the disabled Karvar path.
+- Official tgcloud module layout, package metadata, project rules and UTC maintenance schedule (declared disabled).
+- Private-chat `/start`, `/help`, `/cancel`, menus and callbacks for registration, help, subscriptions and administration.
+- Database-backed user/session access flow, allow-list/admin checks, block checks, start counts and filtered audit events.
+- Python-compatible Persian/Arabic digit normalization, whitespace removal, leading-zero trimming, digit-only validation and 20-digit maximum for subscription numbers; Iranian mobile normalization/masking helper; OTP format validation without persistence.
+- Inline consent lookup/version display, active-request guard, access confirmation, cancellation and pure state/recovery decisions.
+- Broad target schema for source user/session, consent, request, subscription, admin, review, audit, Karvar-call and worker-run data.
+- Maintenance task logic. Admin UI entry is present, but every admin console operation is fail-closed behind `ADMIN_CONSOLE_ENABLED = false`; no admin data is exposed or mutated until password/TOTP-backed sessions are ported.
+- Mock-based tests, including proof the disabled registration and OTP services do not call their repository adapter.
 
-## Not migrated yet
+## Deliberately unavailable
 
-The key registration/OTP flow, mobile lookup and display (including production-grade encrypted storage), subscription listing/decryption, consent history, request reservation/duplicate protection, Karvar auth/submit/verify, retry/unknown-outcome recovery, review decisions, sensitive-data reveal, full admin CRUD/RBAC/MFA/TOTP, admin CLI, admin dashboards/audit browser, worker jobs, media help image, and all production schema invariants remain in Python only. Database seed/import tooling has not been built. `tgcloud/schema.js` is a reviewed target proposal, not a data migration or applied schema.
+Karvar remains disabled and there is no client or transport. A valid subscription number is discarded after validation; no request row is created. No OTP is requested, stored, logged or sent. The code cannot decrypt and reveal migrated key numbers/mobile values. Admin TOTP/password login, secure secret bootstrap, evidence encryption, review proposal and two-person resolution are disabled. The help image was not migrated. PostgreSQL audit partition maintenance cannot be reproduced on this platform.
 
-No behavior was silently claimed to be equivalent. This implementation changes the valid-number response to a disabled notice because Karvar is prohibited during this migration. It omits Python's consent UI and help image. It preserves local prompt/cancel behavior only.
+These gaps are security-driven: official runtime documentation does not establish a supported crypto/key provisioning interface equivalent to Python's AES-GCM/HMAC/TOTP design. Do not claim operational parity or import sensitive records into these fields until an independently reviewed compatible design exists.
 
-## Operational decision
+## Database and operations
 
-Keep Python as the active bot. Do not route users to this project until data transformation, complete parity, review of security controls, official CLI validation and explicit deployment approval are complete.
+`tgcloud/schema.js` is a reviewed target model only. It has not been run through the official CLI or applied. SQLite table shapes cannot reproduce PostgreSQL transactions, foreign keys, triggers, roles, identity semantics, and partitioned audit retention. There is no importer/exporter and no production PostgreSQL dump available in the prior backup. Data migration is not ready.
+
+Keep Python connected to its current database. Do not redirect traffic, import data, or deploy this candidate until platform validation, secret handling, migration reconciliation, full behavior tests, and an explicit deployment decision are complete.
